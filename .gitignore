@@ -3,3 +3,8 @@ vercel-daily-brief/client_secrets.json
 .env*.local
 *.DS_Store
 briefings/
+.claude/state/
+.claude/worktrees/
+download.txt
+.env
+.env.*

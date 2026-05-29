@@ -91,6 +91,13 @@ Sensitive/custom elements include:
 - Worked examples from real business decks.
 - Domain-specific acronyms and evaluation heuristics.
 
+Phase 0 decision:
+
+- Generic version does not need the PDF Q&A feature.
+- Keep `pdf_reader/domain_knowledge.md` as shared team business-domain knowledge, after removing Ian/Ian Ho references, comments, and person-specific opinions.
+- Also preserve the useful `Domain Glossary` section at the end of `pdf_reader/system_prompt.md`, after sanitizing it and moving it into the shared domain-knowledge material.
+- Remove or private-archive the Ian-specific PDF Q&A persona, meeting memory, worked examples, anomaly extractor, API endpoint, and UI tab.
+
 ### Tooling, Credentials, And Setup Docs
 
 These are useful for onboarding, but should be made generic:
@@ -191,6 +198,104 @@ If existing generated/private files are already tracked, they will also need to 
   - Email sending.
   - SeaTalk.
   - PDF Q&A.
+
+#### Phase 0 Scope Decision
+
+Generic version should keep:
+
+- Gmail briefing.
+- Calendar briefing.
+- Web view.
+- Action item tracking.
+- Shared business-domain knowledge.
+- Optional SeaTalk support, only after it becomes configurable and platform-aware.
+
+Generic version does not need:
+
+- PDF Q&A generation.
+- Ian Ho persona/question-prediction workflow.
+- Ian-specific meeting memory.
+- Ian-specific worked examples.
+- Hardcoded Shuning identity, VIPs, allowed accounts, or key domains.
+- Generated briefing history or local assistant state.
+
+Reusable domain context to preserve:
+
+- Keep `pdf_reader/domain_knowledge.md`, after sanitizing Ian/Ian Ho references and person-specific comments.
+- Preserve the useful `Domain Glossary` section from the end of `pdf_reader/system_prompt.md`, after sanitizing and moving it into shared domain knowledge.
+
+#### Phase 0 File Decision Table
+
+| Path | Decision | Notes |
+|---|---|---|
+| `CLAUDE.md` | `KEEP_BUT_GENERALIZE` | Root assistant instructions are useful, but must remove Shuning-specific account, VIP, domain, and workflow assumptions. |
+| `daily-brief.md` | `KEEP_BUT_GENERALIZE` | Similar to `.claude/commands/daily-brief.md`; should become generic workflow documentation or be deduplicated later. |
+| `.claude/commands/daily-brief.md` | `KEEP_BUT_GENERALIZE` | Keep because it powers the slash-command workflow; replace hardcoded user/VIP/domain rules with config-driven language. |
+| `.claude/state/` | `PRIVATE_LOCAL_ONLY` | Contains real briefing state, open action items, and pending questions. Ignore/remove from shared repo. |
+| `.claude/worktrees/` | `PRIVATE_LOCAL_ONLY` | Local tool/runtime data. Ignore/remove from shared repo. |
+| `.claude/launch.json` | `REVIEW` | Likely project/tool config. Keep only if generic and safe. |
+| `settings.local.json` | `PRIVATE_OR_EXAMPLE` | Contains local Claude/GWS permissions. Convert to example or ignore. |
+| `briefings/` | `PRIVATE_LOCAL_ONLY` | Generated real daily briefings. Should be ignored and removed from shared tracking. |
+| `download.txt` | `PRIVATE_LOCAL_ONLY` | Appears to contain extracted internal deck/business content. Remove from generic repo. |
+| `COST.md` | `KEEP_BUT_GENERALIZE` | Useful conceptually, but remove Ian-specific PDF Q&A assumptions or rewrite around generic features. |
+| `SEATALK.md` | `OPTIONAL_MODULE_GENERALIZE` | Keep only if SeaTalk remains supported; remove Shuning/VIP/friend/path assumptions. |
+| `requirements.txt` | `KEEP_BUT_REVIEW` | Remove dependencies only after features are removed. `anthropic` still needed unless model provider changes. |
+| `vercel.json` | `KEEP_BUT_UPDATE_LATER` | Remove `api/pdf_qa.py` function when PDF Q&A is removed. |
+| `vercel-daily-brief/.env.example` | `KEEP_BUT_EXPAND` | Useful onboarding artifact; update to include generic user config and optional feature flags. |
+| `vercel-daily-brief/setup_google_token.py` | `KEEP_BUT_GENERALIZE` | Remove Shuning-specific instruction; review whether Drive scope is still needed. |
+| `api/_briefing.py` | `KEEP_BUT_GENERALIZE` | Core pipeline. Extract recipient, user identity, VIPs, key domains, feature flags, and remove PDF Q&A path. |
+| `api/_session.py` | `KEEP_BUT_GENERALIZE` | Allowed emails should come from config/env, not hardcoded Shuning accounts. |
+| `api/auth.py` | `KEEP_BUT_GENERALIZE` | OAuth redirect URI and access-denied text should be configurable. |
+| `api/view.py` | `KEEP_BUT_GENERALIZE` | Remove PDF Q&A tab if PDF Q&A is out; remove Shuning-specific copy/comments. |
+| `api/action_items.py` | `KEEP_AS_CORE` | Generic enough conceptually; review naming/state storage later. |
+| `api/cron.py` | `KEEP_AS_CORE` | Generic Vercel cron entrypoint. |
+| `api/trigger.py` | `KEEP_AS_CORE` | Generic manual trigger endpoint. |
+| `api/seatalk_check.py` | `OPTIONAL_MODULE_GENERALIZE` | Keep only if SeaTalk is supported; prompt/config assumptions need extraction. |
+| `api/_seatalk.py` | `OPTIONAL_MODULE_GENERALIZE` | Hardcoded user, VIPs, friends, key domains, and pending-reply rules need config extraction. |
+| `api/_pdf_reader.py` | `REMOVE_FROM_GENERIC` | Part of PDF Q&A feature, not needed in generic version. |
+| `api/pdf_qa.py` | `REMOVE_FROM_GENERIC` | PDF Q&A API endpoint, not needed in generic version. |
+| `pdf_reader/domain_knowledge.md` | `KEEP_BUT_SANITIZE` | Keep shared business-unit/domain explanations; remove Ian/person-specific comments. |
+| `pdf_reader/system_prompt.md` | `PARTIAL_KEEP` | Preserve only the final `Domain Glossary` section after sanitization; remove PDF Q&A system prompt. |
+| `pdf_reader/meeting_memory.md` | `REMOVE_OR_PRIVATE_ARCHIVE` | Ian-specific recurring concerns and meeting memory. |
+| `pdf_reader/persona_summary.md` | `REMOVE_OR_PRIVATE_ARCHIVE` | Sensitive Ian Ho persona profile. |
+| `pdf_reader/worked_examples.md` | `REMOVE_OR_PRIVATE_ARCHIVE` | Ian-specific question examples and internal deck examples. |
+| `pdf_reader/anomaly_extract.py` | `REMOVE_FROM_GENERIC` | Supports PDF Q&A/anomaly workflow; not needed if PDF Q&A is out. |
+| `scripts/sync_action_items.py` | `KEEP_BUT_REVIEW` | Useful if local action-item state remains; may need config path cleanup. |
+| `scripts/seatalk_snapshot.py` | `OPTIONAL_MODULE_GENERALIZE` | Keep only if SeaTalk remains; remove hardcoded paths and key-domain groups. |
+| `scripts/seatalk_summary.py` | `OPTIONAL_MODULE_GENERALIZE` | Keep only if SeaTalk remains; remove hardcoded recipient/user/VIP/friend/domain assumptions. |
+| `scripts/seatalk_summary_dispatch.sh` | `OPTIONAL_MODULE_REPLACE_FOR_WINDOWS` | macOS/shell-oriented; Windows users need Task Scheduler or PowerShell alternative. |
+| `LaunchAgents/*.plist` | `OPTIONAL_MAC_ONLY_TEMPLATE` | macOS-only scheduling; convert to examples with placeholders if retained. |
+| `LaunchAgents/README.md` | `OPTIONAL_MAC_ONLY_GENERALIZE` | Remove Shuning local paths and make macOS-specific setup optional. |
+| `templates/daily-brief.html` | `KEEP_BUT_GENERALIZE` | Remove Shuning title/branding; keep reusable styling if still used. |
+
+#### Phase 0 Dependency Notes
+
+PDF Q&A removal touches multiple runtime surfaces:
+
+- `api/_briefing.py` imports `_pdf_reader` and calls `_run_pdf_qa`.
+- `api/view.py` contains the pre-read / PDF Q&A UI and calls `/api/pdf_qa`.
+- `vercel.json` registers `api/pdf_qa.py`.
+- `COST.md` discusses PDF Q&A cost.
+- `pdf_reader/` contains both removable private persona content and reusable domain glossary content.
+
+SeaTalk is optional but currently deeply personalized:
+
+- Prompts assume Shuning as the user.
+- VIP and friend lists are hardcoded.
+- Key-domain group names are hardcoded.
+- macOS paths and LaunchAgents are assumed.
+- Windows support requires separate scheduling guidance.
+
+#### Phase 0 Immediate Next Checklist
+
+Before changing original source files:
+
+- Confirm whether the generic MVP should include SeaTalk or leave it as an optional later module.
+- Confirm whether email sending should be required, optional, Gmail API-based, SMTP-based, or disabled by default.
+- Decide the config format: environment variables only, JSON config file, or both.
+- Decide whether to keep `daily-brief.md` and `.claude/commands/daily-brief.md` as separate files or consolidate their content.
+- Decide where sanitized shared business knowledge should live after PDF Q&A removal.
+- Confirm whether existing private files already tracked by git should be removed from the index during Phase 1.
 
 ### Phase 1: Privacy Cleanup
 
