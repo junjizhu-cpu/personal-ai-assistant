@@ -2,9 +2,15 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "qa-preview",
-      "runtimeExecutable": "python3.11",
-      "runtimeArgs": ["-m", "http.server", "7842", "--directory", "/tmp/qa_serve"],
+      "name": "static-preview-example",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "7842",
+        "--directory",
+        "/ABSOLUTE/PATH/TO/PREVIEW_DIR"
+      ],
       "port": 7842
     }
   ]

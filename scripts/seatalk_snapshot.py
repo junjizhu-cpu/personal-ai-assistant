@@ -8,7 +8,7 @@ can include SeaTalk messages in the morning briefing.
 Usage:
     python3 scripts/seatalk_snapshot.py [--hours N]
 
-Environment (from ~/.goog-assistant.env or shell environment):
+Environment (from ~/.daily-assistant.env, ~/.goog-assistant.env, or shell environment):
     UPSTASH_REDIS_REST_URL      Upstash Redis REST endpoint
     UPSTASH_REDIS_REST_TOKEN    Upstash Redis auth token
     SEATALK_SKILL_ROOT          Path to use-seatalk repo (auto-detected if unset)
@@ -25,34 +25,34 @@ from zoneinfo import ZoneInfo
 
 SGT = ZoneInfo("Asia/Singapore")
 DEFAULT_HOURS = 24
-# Group-name substrings that are always captured regardless of Shuning's participation.
-# Any group whose name contains one of these words (case-insensitive) is treated as a
-# key-domain group and all its messages are included in the snapshot.
-KEY_DOMAIN_GROUPS = "Swarm,OSP,SIP,FP&A,Budget,BPM"
-# Default path mirrors the user's Google Drive layout; override with SEATALK_SKILL_ROOT
-_DRIVE = os.path.expanduser(
-    "~/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com"
-    "/My Drive/My Projects/Working Efficiency/use-seatalk"
-)
+DEFAULT_ENV_FILES = ("~/.daily-assistant.env", "~/.goog-assistant.env")
 
 
-def _load_env(path: str = "~/.goog-assistant.env") -> None:
+def _load_env() -> None:
     """Load KEY=VALUE pairs from a dotenv file into os.environ (no-op if missing)."""
-    path = os.path.expanduser(path)
-    if not os.path.exists(path):
-        return
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            val = val.strip().strip('"').strip("'")
-            os.environ.setdefault(key.strip(), val)
+    for path in DEFAULT_ENV_FILES:
+        path = os.path.expanduser(path)
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                val = val.strip().strip('"').strip("'")
+                os.environ.setdefault(key.strip(), val)
 
 
 def _seatalk_root() -> str:
-    return os.environ.get("SEATALK_SKILL_ROOT", _DRIVE)
+    root = os.environ.get("SEATALK_SKILL_ROOT")
+    if not root:
+        raise RuntimeError("Set SEATALK_SKILL_ROOT to the local use-seatalk repo path.")
+    return root
+
+
+def _watch_groups() -> str:
+    return os.environ.get("SEATALK_WATCH_GROUPS") or os.environ.get("SEATALK_WATCH_KEYWORDS", "")
 
 
 def read_messages(hours: int, retries: int = 3, retry_delay: int = 30) -> list[dict]:
@@ -71,7 +71,7 @@ def read_messages(hours: int, retries: int = 3, retry_delay: int = 30) -> list[d
     for attempt in range(1, retries + 1):
         result = subprocess.run(
             [sys.executable, reader, "--last-hours", str(hours),
-             "--watch-groups", KEY_DOMAIN_GROUPS],
+             "--watch-groups", _watch_groups()],
             capture_output=True,
             text=True,
             timeout=90,

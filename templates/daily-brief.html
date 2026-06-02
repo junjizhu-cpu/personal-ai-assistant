@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   ╔═══════════════════════════════════════════════════════════════════════╗
-  ║  SHUNING DAILY BRIEF — HTML TEMPLATE                                  ║
+  ║  DAILY BRIEF — HTML TEMPLATE                                          ║
   ║                                                                        ║
   ║  Placeholders (replace each with the HTML fragment described):         ║
   ║                                                                        ║
@@ -13,25 +13,24 @@
   ║  {{P1_ITEMS}}          — zero or more <li> checklist items            ║
   ║  {{P2_ITEMS}}          — zero or more <li> checklist items            ║
   ║  {{SCHEDULE_ROWS}}     — zero or more <tr> rows (use row classes)     ║
-  ║  {{DRIVE_UPDATES}}     — complete <section class="card"> block or ""  ║
   ║  {{ADDITIONAL_SECTIONS}} — remaining <section class="card"> blocks    ║
   ║                                                                        ║
   ║  Checklist item format:                                                ║
   ║    <li class="task-item">                                             ║
   ║      <input type="checkbox" id="t-N">                                 ║
-  ║      <label for="t-N"><strong>Approve</strong> IDBR LH…</label>      ║
+  ║      <label for="t-N"><strong>Review</strong> Project update…</label> ║
   ║    </li>                                                               ║
   ║                                                                        ║
   ║  Schedule row classes:                                                 ║
   ║    <tr>               — normal row                                    ║
-  ║    <tr class="vip-row">      — VIP organiser / attendee               ║
+  ║    <tr class="vip-row">      — configured VIP organizer / attendee    ║
   ║    <tr class="overlap-row">  — calendar conflict                      ║
-  ║    <tr class="afterhours-row"> — outside 09:30–19:30                  ║
+  ║    <tr class="afterhours-row"> — outside configured working hours      ║
   ║                                                                        ║
   ║  Inline chips (use inside any td or li label):                         ║
   ║    <span class="chip vip">VIP</span>                                  ║
   ║    <span class="chip overlap">⚠ Overlap</span>                        ║
-  ║    <span class="chip domain">BPM</span>                               ║
+  ║    <span class="chip domain">Project</span>                           ║
   ║    <span class="chip rsvp-pending">Not RSVP'd</span>                  ║
   ║                                                                        ║
   ║  Available section helpers:                                            ║
@@ -370,8 +369,8 @@
     .chip.rsvp-pending { color: #92400e;     background: var(--afterhours-bg); border-color: #fde68a;       }
     .chip.afterhours   { color: #b45309;     background: #fef9c3;           border-color: #fef08a;           }
 
-    /* ─── Drive Updates ────────────────────────────────────────────── */
-    .drive-subsection + .drive-subsection {
+    /* ─── Optional Data Updates ───────────────────────────────────── */
+    .data-subsection + .data-subsection {
       margin-top: 18px;
       padding-top: 14px;
       border-top: 1px solid var(--border);
@@ -624,9 +623,6 @@
       </div>
     </section>
 
-    <!-- ── Google Drive Updates (optional) ───────────── -->
-    {{DRIVE_UPDATES}}
-
     <!-- ── Remaining sections ────────────────────────── -->
     <!--
       Each section should be a <section class="card"> block.
@@ -636,7 +632,7 @@
         <section class="card">
           <div class="card-title">What Matters Today</div>
           <ul class="bullet-list">
-            <li><strong>IDBR LH approval</strong> — detail…</li>
+            <li><strong>Project approval</strong> — detail…</li>
           </ul>
         </section>
 
@@ -648,8 +644,8 @@
               <thead><tr><th>Who</th><th>Subject</th><th>Suggested Reply</th></tr></thead>
               <tbody>
                 <tr>
-                  <td>Arielle Aw</td>
-                  <td>[For Approval] IDBR LH Cost Adjustment</td>
+                  <td>Project Owner</td>
+                  <td>[For Review] Project plan update</td>
                   <td><span class="reply-text">"Approved. Proceed."</span></td>
                 </tr>
               </tbody>
@@ -673,8 +669,8 @@
           <div class="card-title">Prep Needed</div>
           <ul class="prep-list">
             <li class="prep-item">
-              <span class="prep-time">14:00 CNCB MP bi-weekly</span>
-              Review Elaine Wang's pre-read deck by 13:30.
+              <span class="prep-time">14:00 Project review</span>
+              Review the pre-read notes before the meeting.
             </li>
           </ul>
         </section>
@@ -683,10 +679,10 @@
         <section class="card">
           <div class="card-title">Meeting Pre-reads</div>
           <div class="preread-item">
-            <div class="preread-meeting">CNCB MP — today 14:00 SGT</div>
+            <div class="preread-meeting">Project review — today 14:00</div>
             <ul class="preread-bullets">
-              <li>CNY winning campaign recap and Ads growth plan updated</li>
-              <li>Decisions expected on seller targets</li>
+              <li>Latest progress recap and next-step proposal</li>
+              <li>Decisions expected on owner, timeline, or scope</li>
             </ul>
           </div>
         </section>

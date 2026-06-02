@@ -4,12 +4,12 @@
 <!--
   com.goog-assistant.seatalk-snapshot.plist
   ─────────────────────────────────────────
-  Runs seatalk_snapshot.py every morning at 07:50 SGT so the Redis snapshot
-  is ready before the Vercel 8am cron fires.
+  Example macOS schedule for the optional SeaTalk snapshot.
+  Copy this plist locally and replace placeholder paths before loading.
 
   Install:
     cp LaunchAgents/com.goog-assistant.seatalk-snapshot.plist ~/Library/LaunchAgents/
-    # Edit WorkingDirectory below to match your actual repo path
+    # Edit ProgramArguments, WorkingDirectory, and SEATALK_SKILL_ROOT below.
     launchctl load ~/Library/LaunchAgents/com.goog-assistant.seatalk-snapshot.plist
 
   Uninstall:
@@ -28,7 +28,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/python3</string>
-    <string>/Users/shuning.wang/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com/My Drive/My Projects/Working Efficiency/GooG Assistant/scripts/seatalk_snapshot.py</string>
+    <string>/ABSOLUTE/PATH/TO/THIS/REPO/scripts/seatalk_snapshot.py</string>
     <string>--hours</string>
     <string>24</string>
   </array>
@@ -49,14 +49,14 @@
   </array>
 
   <key>WorkingDirectory</key>
-  <string>/Users/shuning.wang/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com/My Drive/My Projects/Working Efficiency/GooG Assistant</string>
+  <string>/ABSOLUTE/PATH/TO/THIS/REPO</string>
 
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>SEATALK_SKILL_ROOT</key>
-    <string>/Users/shuning.wang/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com/My Drive/My Projects/Working Efficiency/use-seatalk</string>
+    <string>/ABSOLUTE/PATH/TO/use-seatalk</string>
   </dict>
 
   <key>StandardOutPath</key>

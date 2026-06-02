@@ -10,9 +10,11 @@ import hmac
 import os
 import time
 
+from _config import load_config
+
 COOKIE_NAME = "_goog_session"
 COOKIE_MAX_AGE = 7 * 24 * 3600  # 7 days
-ALLOWED_EMAILS = frozenset({"shuning.wang@shopee.com", "shuning2016@gmail.com"})
+ALLOWED_EMAILS = frozenset(load_config()["briefing"].get("allowed_viewer_emails", []))
 
 
 def _secret() -> bytes:

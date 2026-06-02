@@ -3,7 +3,7 @@
 
 Fetches the markdown from Upstash Redis and returns a self-contained HTML document.
 Requires a valid Google session cookie (set by /api/auth).
-Only shuning.wang@shopee.com and shuning2016@gmail.com are authorised.
+Allowed viewer accounts are configured by the app owner.
 """
 
 from http.server import BaseHTTPRequestHandler
@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(__file__))
+from _config import load_config
 from _session import COOKIE_NAME, parse_cookies, verify_cookie
 
 import markdown as md_lib
@@ -37,6 +38,42 @@ def _trigger_url() -> str:
 
 
 def _render_html(briefing_md: str, date_str: str) -> str:
+    config = load_config()
+    features = config.get("features", {})
+    vip_terms = [
+        item.split("@", 1)[0].lower()
+        for item in config.get("briefing", {}).get("vip_contacts", [])
+        if item
+    ]
+    vip_terms_json = json.dumps(vip_terms)
+    friend_terms_json = json.dumps([])
+    seatalk_enabled = bool(features.get("seatalk", False))
+    seatalk_tab_btn = (
+        """  <button class="tab-btn" data-tab="seatalk" onclick="switchTab('seatalk')">
+    &#128172; SeaTalk
+  </button>
+"""
+        if seatalk_enabled
+        else ""
+    )
+    seatalk_panel = (
+        """<!-- â”€â”€ Tab: SeaTalk â”€â”€ -->
+<div id="tab-seatalk" class="tab-panel" hidden>
+  <div class="side-panel">
+    <div class="panel-card">
+      <div class="panel-header">
+        <span class="panel-title">&#128172; SeaTalk</span>
+        <span id="stTimestamp" class="meta-time"></span>
+        <button class="refresh-btn" id="stRefreshBtn" onclick="_fetchSeatalk(true)">&#8635; Refresh</button>
+      </div>
+      <div class="st-body" id="stContent"><p class="loading-msg">Loadingâ€¦</p></div>
+    </div>
+  </div>
+</div>
+"""
+        if seatalk_enabled
+        else ""
+    )
     body = md_lib.markdown(
         briefing_md,
         extensions=["tables", "nl2br", "fenced_code", "toc"],
@@ -236,12 +273,6 @@ def _render_html(briefing_md: str, date_str: str) -> str:
   }}
   .ai-cancel-btn:hover{{background:#f3f4f6}}
   .ai-pic{{font-size:.8rem;color:var(--teal);font-weight:600}}
-  .pr-date-picker{{
-    border:1px solid #c7d0e8;border-radius:6px;padding:5px 9px;
-    font-size:.82rem;font-family:inherit;color:var(--text);background:#fff;
-    cursor:pointer;
-  }}
-  .pr-date-picker:focus{{outline:2px solid var(--teal);border-color:var(--teal)}}
   .ai-empty{{color:var(--muted);padding:32px 0;text-align:center;font-size:.92rem}}
   .loading-msg{{color:var(--muted);font-size:.9rem;padding:20px 0}}
 
@@ -317,66 +348,6 @@ def _render_html(briefing_md: str, date_str: str) -> str:
   .delta-header{{color:var(--primary)!important;border-bottom-color:var(--primary)!important}}
   .delta-body{{background:#fff0ec;border-radius:8px;padding:10px 14px;margin:.4rem 0}}
 
-  /* ── Pre-reads tab ── */
-  .pr-pdf-title{{font-size:.95rem;font-weight:700;color:var(--navy);margin-bottom:12px;display:flex;align-items:center;gap:8px;padding-bottom:8px;border-bottom:2px solid var(--border)}}
-  .pr-pdf-icon{{font-size:1.1rem}}
-  .pr-q-row{{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-bottom:1px solid #f0f1f5}}
-  .pr-q-row:last-of-type{{border-bottom:none}}
-  .pr-slide-ref{{font-size:.73rem;font-weight:700;color:var(--teal);background:#f0f9ff;border:1px solid #bae6fd;border-radius:4px;padding:2px 7px;white-space:nowrap;flex-shrink:0;align-self:flex-start;margin-top:2px}}
-  .pr-slide-ref.pr-others{{color:#7c3aed;background:#f5f3ff;border-color:#ddd6fe}}
-  .pr-slide-ref.pr-summary{{color:var(--muted);background:#f3f4f6;border-color:var(--border)}}
-  .pr-q-text{{flex:1;font-size:.9rem;color:var(--text);line-height:1.55}}
-  .pr-q-text.pr-is-summary{{font-style:italic;color:var(--muted);font-size:.82rem}}
-  .pr-actions{{display:flex;gap:4px;flex-shrink:0}}
-  .pr-edit-btn,.pr-del-btn{{background:none;border:1px solid var(--border);border-radius:4px;padding:3px 9px;font-size:.75rem;cursor:pointer;color:var(--muted);font-family:inherit;transition:all .15s}}
-  .pr-edit-btn:hover{{border-color:var(--teal);color:var(--teal);background:#f0f9ff}}
-  .pr-del-btn:hover{{border-color:var(--red);color:var(--red);background:#fff1f2}}
-  .pr-add-row{{display:flex;gap:8px;padding-top:12px;margin-top:8px;border-top:1px dashed var(--border);flex-wrap:wrap}}
-  .pr-add-input{{flex:1;min-width:200px;border:1px solid #c7d0e8;border-radius:6px;padding:7px 10px;font-size:.88rem;font-family:inherit}}
-  .pr-add-input:focus{{outline:2px solid var(--teal);border-color:var(--teal)}}
-  /* PDF sub-tabs (when >1 PDF) */
-  .pr-subtabs{{display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap;border-bottom:2px solid var(--border);padding-bottom:0}}
-  .pr-subtab{{border:1px solid var(--border);border-bottom:none;background:var(--surface);border-radius:8px 8px 0 0;padding:8px 16px;font-size:.84rem;font-weight:600;cursor:pointer;color:var(--muted);font-family:inherit;transition:all .15s;white-space:nowrap;margin-bottom:-2px}}
-  .pr-subtab.active{{background:var(--navy);color:#fff;border-color:var(--navy)}}
-  .pr-subtab:hover:not(.active){{border-color:var(--teal);color:var(--teal);background:#f0f9ff}}
-  /* Questions / Answers view toggle */
-  .pr-view-toggle{{display:flex;margin-bottom:16px;border:1px solid var(--border);border-radius:7px;overflow:hidden;width:fit-content}}
-  .pr-view-btn{{border:none;background:#f8f9fa;padding:7px 20px;font-size:.82rem;font-weight:600;cursor:pointer;font-family:inherit;color:var(--muted);transition:all .15s}}
-  .pr-view-btn.active{{background:var(--teal);color:#fff}}
-  .pr-view-btn:hover:not(.active){{background:#e8f4fd;color:var(--teal)}}
-  /* Answers view */
-  .pr-ans-slide-hdr{{font-size:.78rem;font-weight:700;color:var(--teal);text-transform:uppercase;letter-spacing:.4px;margin:18px 0 8px;padding-bottom:5px;border-bottom:1px solid #bae6fd}}
-  .pr-ans-slide-hdr:first-child{{margin-top:0}}
-  .pr-ans-slide-hdr.pr-ans-others-hdr{{color:#7c3aed;border-color:#ddd6fe}}
-  .pr-ans-item{{margin-bottom:12px;padding:11px 14px;background:#f8fafe;border-radius:8px;border-left:3px solid var(--teal)}}
-  .pr-ans-item.pr-ans-others{{border-left-color:#7c3aed;background:#faf8ff}}
-  .pr-ans-q{{font-size:.88rem;font-weight:600;color:var(--navy);margin-bottom:5px}}
-  .pr-ans-a{{font-size:.87rem;color:#374151;line-height:1.6}}
-  .pr-ans-empty{{font-size:.83rem;color:var(--muted);font-style:italic}}
-  /* Deck summary card */
-  .pr-summary-card{{background:#f8fafe;border-radius:10px;padding:16px 20px;margin-bottom:16px;border:1px solid #dbeafe;position:relative}}
-  .pr-summary-card .del-corner{{position:absolute;top:10px;right:10px;background:none;border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:.73rem;cursor:pointer;color:var(--muted);font-family:inherit}}
-  .pr-summary-card .del-corner:hover{{border-color:var(--red);color:var(--red)}}
-  .pr-summary-hdr{{font-size:.8rem;font-weight:700;color:var(--teal);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px;display:flex;align-items:center;gap:6px}}
-  .pr-summary-card p{{font-size:.87rem;color:#374151;margin:.25rem 0;line-height:1.6}}
-  .pr-summary-card ul{{padding-left:1.1rem;margin:.2rem 0 .5rem}}
-  .pr-summary-card li{{font-size:.87rem;color:#374151;margin:.2rem 0;line-height:1.55}}
-  .pr-summary-card strong{{color:var(--navy);font-weight:700}}
-  .pr-summary-card hr{{border:none;border-top:1px solid var(--border);margin:.6rem 0}}
-
-  /* ── Reason modal ── */
-  .modal-overlay{{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:500;display:flex;align-items:center;justify-content:center;padding:20px}}
-  .modal-box{{background:#fff;border-radius:14px;padding:28px 32px;max-width:480px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,.2)}}
-  .modal-title{{font-size:1rem;font-weight:700;color:var(--navy);margin-bottom:16px}}
-  .modal-reasons{{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}}
-  .modal-reasons label{{display:flex;align-items:center;gap:8px;font-size:.9rem;cursor:pointer;padding:6px 10px;border-radius:6px;transition:background .12s}}
-  .modal-reasons label:hover{{background:#f3f4f6}}
-  .modal-reasons input[type=radio]{{accent-color:var(--primary);width:15px;height:15px;flex-shrink:0}}
-  .modal-textarea{{width:100%;border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-family:inherit;font-size:.88rem;resize:vertical;margin-top:4px;color:var(--text)}}
-  .modal-textarea:focus{{outline:2px solid var(--teal);border-color:var(--teal)}}
-  .modal-label{{font-size:.82rem;color:var(--muted);margin-top:12px;margin-bottom:2px;display:block}}
-  .modal-footer{{display:flex;gap:10px;justify-content:flex-end;margin-top:20px}}
-
   /* ── Back to top ── */
   .btt{{position:fixed;bottom:26px;right:26px;background:var(--primary);color:#fff;border:none;border-radius:50%;width:40px;height:40px;cursor:pointer;font-size:1.1rem;box-shadow:0 2px 8px rgba(0,0,0,.2);display:flex;align-items:center;justify-content:center;opacity:.75;transition:opacity .15s;z-index:100}}
   .btt:hover{{opacity:1}}
@@ -410,36 +381,8 @@ def _render_html(briefing_md: str, date_str: str) -> str:
     &#9989; Actions
     <span id="actBadge" class="tab-badge" style="display:none"></span>
   </button>
-  <button class="tab-btn" data-tab="seatalk" onclick="switchTab('seatalk')">
-    &#128172; SeaTalk
-  </button>
-  <button class="tab-btn" data-tab="prereads" onclick="switchTab('prereads')">
-    &#128214; Pre-reads
-    <span id="prBadge" class="tab-badge" style="display:none"></span>
-  </button>
+{seatalk_tab_btn.rstrip()}
 </nav>
-
-<!-- ── Reason modal (shared by Pre-reads edit/delete) ── -->
-<div id="reasonModal" class="modal-overlay" style="display:none" onclick="if(event.target===this)closeReasonModal()">
-  <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-title" id="reasonModalTitle">Why?</div>
-    <div class="modal-reasons">
-      <label><input type="radio" name="reason" value="not_relevant"> Not relevant to this meeting</label>
-      <label><input type="radio" name="reason" value="answered_before"> Already answered in a previous meeting</label>
-      <label><input type="radio" name="reason" value="too_trivial"> Too trivial to ask</label>
-      <label><input type="radio" name="reason" value="other" checked> Other</label>
-    </div>
-    <div id="editQuestionWrap" style="display:none">
-      <span class="modal-label">Edited question:</span>
-      <textarea id="editQuestionText" class="modal-textarea" rows="3" placeholder="Enter updated question"></textarea>
-    </div>
-    <textarea id="reasonDetail" class="modal-textarea" rows="2" placeholder="Additional context (optional)"></textarea>
-    <div class="modal-footer">
-      <button class="cancel-btn" onclick="closeReasonModal()">Cancel</button>
-      <button class="add-btn" id="reasonConfirmBtn" onclick="confirmReason()">Confirm</button>
-    </div>
-  </div>
-</div>
 
 <!-- ── Tab: Briefing ── -->
 <div id="tab-briefing" class="tab-panel">
@@ -505,71 +448,17 @@ def _render_html(briefing_md: str, date_str: str) -> str:
   </div>
 </div>
 
-<!-- ── Tab: Pre-reads ── -->
-<div id="tab-prereads" class="tab-panel" hidden>
-  <div class="side-panel">
-    <div class="panel-card">
-      <div class="panel-header">
-        <span class="panel-title">&#128214; Pre-read Q&amp;A</span>
-        <span id="prTimestamp" class="meta-time"></span>
-        <input type="date" id="prDatePicker" class="pr-date-picker" onchange="_prDateChanged(this.value)">
-        <button class="refresh-btn" id="prRefreshBtn" onclick="_fetchPrereads()">&#8635; Refresh</button>
-      </div>
-      <p style="font-size:.82rem;color:var(--muted);margin-bottom:18px;line-height:1.55">
-        Predicted questions Ian Ho would ask based on the pre-read PDF decks.
-        Generated automatically during the daily brief.
-        You can <strong>edit</strong>, <strong>delete</strong>, or <strong>add</strong> questions — all changes are logged for prompt improvement.
-      </p>
-      <div id="prContent"><p class="loading-msg">Loading&#8230;</p></div>
-    </div>
-  </div>
-</div>
-
 <button class="btt" onclick="window.scrollTo({{top:0,behavior:'smooth'}})" title="Back to top">↑</button>
 
 <script>
 var _PAGE_DATE = {json.dumps(date_str)};
+var _SEATALK_ENABLED = {json.dumps(seatalk_enabled)};
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 function escHtml(s) {{
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }}
 
-function mdToHtml(raw) {{
-  // Convert basic markdown to HTML for display in the summary card.
-  // Handles: **bold**, bullet lists (- item), blank-line paragraphs, --- hr.
-  var lines = String(raw)
-    .replace(/^\[DECK SUMMARY\]\s*/i, '')  // strip storage prefix
-    .split('\\n');
-  var out = '';
-  var inList = false;
-
-  lines.forEach(function(line) {{
-    var trimmed = line.trim();
-    // Horizontal rule
-    if (trimmed === '---') {{
-      if (inList) {{ out += '</ul>'; inList = false; }}
-      out += '<hr>';
-      return;
-    }}
-    // Bullet list item
-    if (trimmed.startsWith('- ') && trimmed.length > 2) {{
-      if (!inList) {{ out += '<ul>'; inList = true; }}
-      var content = trimmed.slice(2).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      out += '<li>' + content + '</li>';
-      return;
-    }}
-    // Close list before non-bullet content
-    if (inList) {{ out += '</ul>'; inList = false; }}
-    // Empty line
-    if (!trimmed) return;
-    // Normal paragraph line — convert **bold**
-    var para = trimmed.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    out += '<p>' + para + '</p>';
-  }});
-  if (inList) out += '</ul>';
-  return out;
-}}
 function _sgtNow() {{
   var sgt = new Date(Date.now() + 8 * 3600000);
   return sgt.toISOString().slice(11,16) + ' SGT';
@@ -607,9 +496,10 @@ function _confirmIfRecent(type, label) {{
 }}
 
 // ── Tab system ─────────────────────────────────────────────────────────────────
-var _tabLoaded = {{briefing: true, actions: false, seatalk: false, prereads: false}};
+var _tabLoaded = {{briefing: true, actions: false, seatalk: false}};
 
 function switchTab(name) {{
+  if (name === 'seatalk' && !_SEATALK_ENABLED) name = 'briefing';
   document.querySelectorAll('.tab-btn').forEach(function(b) {{
     b.classList.toggle('active', b.dataset.tab === name);
   }});
@@ -621,8 +511,7 @@ function switchTab(name) {{
   if (!_tabLoaded[name]) {{
     _tabLoaded[name] = true;
     if (name === 'actions') _fetchActionItems();
-    if (name === 'seatalk') _fetchSeatalk(false);
-    if (name === 'prereads') _fetchPrereads();
+    if (name === 'seatalk' && _SEATALK_ENABLED) _fetchSeatalk(false);
   }}
 }}
 
@@ -976,7 +865,7 @@ function stMd(md) {{
 
 function inlineMd(s) {{
   s = s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  var friends = ['kel jin','han cheng'];
+  var friends = {friend_terms_json};
   s = s.replace(/\[Group:\s*([^\]]+)\]/g, function(m,n) {{
     return '<span class="st-src st-src-group">&#128101; ' + n.trim() + '</span>';
   }});
@@ -986,7 +875,7 @@ function inlineMd(s) {{
     return '<span class="st-src st-src-dm">&#128172; ' + n + '</span>'
       + (isFriend ? ' <span class="st-friend">Friend :)</span>' : '');
   }});
-  var vips = ['jianghong','hoi','fengc','feng c'];
+  var vips = {vip_terms_json};
   s = s.replace(/\*\*(.+?)\*\*/g, function(m,t) {{
     var isVip = vips.some(function(v) {{ return t.toLowerCase().indexOf(v) !== -1; }});
     return isVip ? '<strong class="st-vip">' + t + '</strong>' : '<strong>' + t + '</strong>';
@@ -1008,339 +897,12 @@ function tagPriorities(root) {{
   }});
 }}
 
-// ── Pre-reads ─────────────────────────────────────────────────────────────────
-var _prFetching = false;
-var _reasonAction = null;
-var _prDate = _PAGE_DATE;  // currently-viewed pre-read date; changed by date picker
-
-function _prDateChanged(val) {{
-  if (!val) return;
-  _prDate = val;
-  _fetchPrereads();
-}}
-
-function _fetchPrereads() {{
-  if (_prFetching) return;
-  _prFetching = true;
-  var btn = document.getElementById('prRefreshBtn');
-  if (btn) {{ btn.disabled = true; btn.textContent = 'Loading…'; }}
-  fetch('/api/pdf_qa?date=' + encodeURIComponent(_prDate))
-    .then(function(r) {{ return r.json(); }})
-    .then(function(d) {{
-      _prFetching = false;
-      if (btn) {{ btn.disabled = false; btn.innerHTML = '&#8635; Refresh'; }}
-      var dateLabel = (_prDate !== _PAGE_DATE) ? ' · ' + _prDate : '';
-      document.getElementById('prTimestamp').textContent = 'Updated ' + _sgtNow() + dateLabel;
-      _renderPrereads(d.items || []);
-    }})
-    .catch(function(err) {{
-      _prFetching = false;
-      if (btn) {{ btn.disabled = false; btn.innerHTML = '&#8635; Refresh'; }}
-      document.getElementById('prContent').innerHTML =
-        '<div class="st-error">Failed to load: ' + escHtml(String(err)) + '</div>';
-    }});
-}}
-
-function _safePdfId(n) {{
-  return n.replace(/[^a-zA-Z0-9]/g, '-').slice(0, 40);
-}}
-
-function switchPdfTab(sid) {{
-  document.querySelectorAll('.pr-subtab').forEach(function(b) {{
-    b.classList.toggle('active', b.id === 'pr-subtab-' + sid);
-  }});
-  document.querySelectorAll('.pr-pdf-panel').forEach(function(p) {{
-    p.hidden = (p.id !== 'pr-panel-' + sid);
-  }});
-}}
-
-function switchPrView(sid, view) {{
-  var qBtn = document.getElementById('pr-vbtn-q-' + sid);
-  var aBtn = document.getElementById('pr-vbtn-a-' + sid);
-  var qView = document.getElementById('pr-view-q-' + sid);
-  var aView = document.getElementById('pr-view-a-' + sid);
-  if (!qBtn || !aBtn || !qView || !aView) return;
-  var toQ = (view === 'q');
-  qBtn.classList.toggle('active', toQ); aBtn.classList.toggle('active', !toQ);
-  qView.hidden = !toQ; aView.hidden = toQ;
-}}
-
-function _renderPrereads(items) {{
-  // Count non-summary questions for badge
-  var qCount = items.filter(function(i) {{ return i.slide_ref !== 'Summary'; }}).length;
-  var badge = document.getElementById('prBadge');
-  if (qCount > 0) {{ badge.textContent = String(qCount); badge.style.display = ''; }}
-  else {{ badge.style.display = 'none'; }}
-
-  if (!items || items.length === 0) {{
-    document.getElementById('prContent').innerHTML =
-      '<p class="ai-empty">No pre-read Q&amp;A for ' + escHtml(_prDate) + '.<br>'
-      + '<span style="font-size:.82rem;color:var(--muted)">Q&amp;A is generated automatically during the daily brief when pre-read emails have PDF attachments.</span></p>';
-    return;
-  }}
-
-  // Group by pdf_name, preserving insertion order
-  var groups = {{}};
-  var order = [];
-  items.forEach(function(item) {{
-    var name = item.pdf_name || 'Unknown PDF';
-    if (!groups[name]) {{ groups[name] = []; order.push(name); }}
-    groups[name].push(item);
-  }});
-
-  var multiPdf = order.length > 1;
-  var html = '';
-
-  // ── PDF sub-tab nav (only when >1 PDF) ───────────────────────────────────────
-  if (multiPdf) {{
-    html += '<div class="pr-subtabs" id="prSubtabs">';
-    order.forEach(function(pdfName, i) {{
-      var sid = _safePdfId(pdfName);
-      var label = pdfName.replace(/^\[.*?\]\s*/, '').replace(/\.pdf$/i, '').slice(0, 45);
-      var qc = groups[pdfName].filter(function(x) {{ return x.slide_ref !== 'Summary'; }}).length;
-      html += '<button class="pr-subtab' + (i === 0 ? ' active' : '') + '"'
-        + ' id="pr-subtab-' + sid + '"'
-        + ' data-sid="' + sid + '"'
-        + ' onclick="switchPdfTab(this.dataset.sid)">'
-        + '&#128196; ' + escHtml(label)
-        + ' <span style="font-size:.72rem;opacity:.65;margin-left:4px">(' + qc + 'q)</span>'
-        + '</button>';
-    }});
-    html += '</div>';
-  }}
-
-  // ── One panel per PDF ─────────────────────────────────────────────────────────
-  order.forEach(function(pdfName, i) {{
-    var qs = groups[pdfName];
-    var sid = _safePdfId(pdfName);
-
-    html += '<div class="pr-pdf-panel" id="pr-panel-' + sid + '"'
-      + (i === 0 || !multiPdf ? '' : ' hidden') + '>';
-
-    // PDF title (only when single-PDF; multi-tab uses the tab button as title)
-    if (!multiPdf) {{
-      html += '<div class="pr-pdf-title"><span class="pr-pdf-icon">&#128196;</span>'
-        + escHtml(pdfName) + '</div>';
-    }}
-
-    // Summary card — formatted markdown, shown above the Questions/Answers toggle
-    var summaryItem = null;
-    qs.forEach(function(x) {{ if (x.slide_ref === 'Summary') summaryItem = x; }});
-    if (summaryItem) {{
-      html += '<div class="pr-summary-card" id="pr-row-' + escHtml(summaryItem.id) + '">'
-        + '<div class="pr-summary-hdr">&#128204; Deck Summary</div>'
-        + '<button class="del-corner" data-id="' + escHtml(summaryItem.id) + '"'
-        +   ' data-pdf="' + escHtml(pdfName) + '" onclick="openDeleteModal(this)">&#10005; Remove</button>'
-        + mdToHtml(summaryItem.question || '')
-        + '</div>';
-    }}
-
-    // View toggle — use data-sid/data-view to avoid quoting issues in onclick
-    html += '<div class="pr-view-toggle">'
-      + '<button class="pr-view-btn active" id="pr-vbtn-q-' + sid + '"'
-      +   ' data-sid="' + sid + '" data-view="q"'
-      +   ' onclick="switchPrView(this.dataset.sid,this.dataset.view)">&#128203; Questions</button>'
-      + '<button class="pr-view-btn" id="pr-vbtn-a-' + sid + '"'
-      +   ' data-sid="' + sid + '" data-view="a"'
-      +   ' onclick="switchPrView(this.dataset.sid,this.dataset.view)">&#128161; Proposed Answers</button>'
-      + '</div>';
-
-    var nonSummary = qs.filter(function(x) {{ return x.slide_ref !== 'Summary'; }});
-
-    // ── Questions view ────────────────────────────────────────────────────────
-    html += '<div id="pr-view-q-' + sid + '">';
-    nonSummary.forEach(function(item) {{
-      var isOthers = (item.slide_ref === 'Others');
-      var refClass = isOthers ? 'pr-slide-ref pr-others' : 'pr-slide-ref';
-      html += '<div class="pr-q-row" id="pr-row-' + escHtml(item.id) + '">'
-        + '<span class="' + refClass + '">' + escHtml(item.slide_ref || 'General') + '</span>'
-        + '<span class="pr-q-text">' + escHtml(item.question || '') + '</span>'
-        + '<div class="pr-actions">'
-        + '<button class="pr-edit-btn" data-id="' + escHtml(item.id) + '"'
-        +   ' data-pdf="' + escHtml(pdfName) + '"'
-        +   ' data-q="' + escHtml(item.question || '') + '"'
-        +   ' onclick="openEditModal(this)">&#9998; Edit</button>'
-        + '<button class="pr-del-btn" data-id="' + escHtml(item.id) + '"'
-        +   ' data-pdf="' + escHtml(pdfName) + '" onclick="openDeleteModal(this)">&#10005; Delete</button>'
-        + '</div></div>';
-    }});
-    html += '<div class="pr-add-row">'
-      + '<input type="text" id="pr-add-' + sid + '" class="pr-add-input"'
-      +   ' data-pdf="' + escHtml(pdfName) + '"'
-      +   ' placeholder="Add a question for this deck&#8230;"'
-      +   ' onkeydown="if(event.keyCode===13){{event.preventDefault();addQuestion(this.nextElementSibling);}}">'
-      + '<button class="add-btn" onclick="addQuestion(this)">&#65291; Add</button>'
-      + '</div>';
-    html += '</div>'; // end questions view
-
-    // ── Proposed Answers view ─────────────────────────────────────────────────
-    html += '<div id="pr-view-a-' + sid + '" hidden>';
-    if (nonSummary.length === 0) {{
-      html += '<p class="pr-ans-empty">No questions generated yet.</p>';
-    }} else {{
-      // Group by slide_ref preserving order
-      var slideGroups = {{}};
-      var slideOrder = [];
-      nonSummary.forEach(function(item) {{
-        var sr = item.slide_ref || 'General';
-        if (!slideGroups[sr]) {{ slideGroups[sr] = []; slideOrder.push(sr); }}
-        slideGroups[sr].push(item);
-      }});
-      slideOrder.forEach(function(sr) {{
-        var isOthers = (sr === 'Others');
-        html += '<div class="pr-ans-slide-hdr' + (isOthers ? ' pr-ans-others-hdr' : '') + '">'
-          + escHtml(sr) + '</div>';
-        slideGroups[sr].forEach(function(item) {{
-          var ans = (item.answer || '').trim();
-          html += '<div class="pr-ans-item' + (isOthers ? ' pr-ans-others' : '') + '">'
-            + '<div class="pr-ans-q">Q: ' + escHtml(item.question || '') + '</div>'
-            + '<div class="pr-ans-a">'
-            + (ans ? escHtml(ans)
-                   : '<em class="pr-ans-empty">No answer generated — re-run the daily brief to populate.</em>')
-            + '</div></div>';
-        }});
-      }});
-    }}
-    html += '</div>'; // end answers view
-
-    html += '</div>'; // end pdf panel
-  }});
-
-  document.getElementById('prContent').innerHTML = html;
-}}
-
-// ── Reason modal ───────────────────────────────────────────────────────────────
-function openDeleteModal(btn) {{
-  _reasonAction = {{type:'delete', id:btn.dataset.id, pdf:btn.dataset.pdf, date:_prDate}};
-  document.getElementById('reasonModalTitle').textContent = 'Why are you deleting this question?';
-  document.getElementById('editQuestionWrap').style.display = 'none';
-  document.getElementById('editQuestionText').value = '';
-  document.getElementById('reasonDetail').value = '';
-  document.querySelectorAll('input[name=reason]').forEach(function(r) {{ r.checked = r.value==='other'; }});
-  document.getElementById('reasonModal').style.display = 'flex';
-  setTimeout(function() {{ document.getElementById('reasonDetail').focus(); }}, 80);
-}}
-
-function openEditModal(btn) {{
-  _reasonAction = {{type:'edit', id:btn.dataset.id, pdf:btn.dataset.pdf, date:_prDate}};
-  document.getElementById('reasonModalTitle').textContent = 'Why are you editing this question?';
-  document.getElementById('editQuestionWrap').style.display = 'block';
-  document.getElementById('editQuestionText').value = btn.dataset.q || '';
-  document.getElementById('reasonDetail').value = '';
-  document.querySelectorAll('input[name=reason]').forEach(function(r) {{ r.checked = r.value==='other'; }});
-  document.getElementById('reasonModal').style.display = 'flex';
-  setTimeout(function() {{ document.getElementById('editQuestionText').focus(); }}, 80);
-}}
-
-function closeReasonModal() {{
-  document.getElementById('reasonModal').style.display = 'none';
-  _reasonAction = null;
-}}
-
-function confirmReason() {{
-  if (!_reasonAction) return;
-  var reason = (document.querySelector('input[name=reason]:checked') || {{}}).value || 'other';
-  var detail = (document.getElementById('reasonDetail').value || '').trim();
-  var action = _reasonAction;
-  var confirmBtn = document.getElementById('reasonConfirmBtn');
-  confirmBtn.disabled = true;
-  confirmBtn.textContent = 'Saving…';
-
-  function _done(ok, errMsg) {{
-    confirmBtn.disabled = false;
-    confirmBtn.textContent = 'Confirm';
-    closeReasonModal();
-    if (!ok) alert('Error: ' + (errMsg || 'unknown'));
-  }}
-
-  if (action.type === 'delete') {{
-    fetch('/api/pdf_qa?id=' + encodeURIComponent(action.id), {{
-      method: 'DELETE',
-      headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{reason: reason, reason_detail: detail, date: action.date}})
-    }})
-    .then(function(r) {{ return r.json(); }})
-    .then(function(d) {{
-      if (d.ok) {{
-        var row = document.getElementById('pr-row-' + action.id);
-        if (row) {{
-          row.style.transition = 'opacity .3s';
-          row.style.opacity = '0';
-          setTimeout(function() {{ row.remove(); }}, 350);
-        }}
-        _done(true);
-      }} else {{ _done(false, d.error); }}
-    }})
-    .catch(function(err) {{ _done(false, String(err)); }});
-
-  }} else if (action.type === 'edit') {{
-    var newQ = (document.getElementById('editQuestionText').value || '').trim();
-    if (!newQ) {{
-      confirmBtn.disabled = false;
-      confirmBtn.textContent = 'Confirm';
-      alert('Question cannot be empty.');
-      return;
-    }}
-    fetch('/api/pdf_qa?id=' + encodeURIComponent(action.id), {{
-      method: 'PATCH',
-      headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{question: newQ, reason: reason, reason_detail: detail, date: action.date}})
-    }})
-    .then(function(r) {{ return r.json(); }})
-    .then(function(d) {{
-      if (d.ok) {{
-        var row = document.getElementById('pr-row-' + action.id);
-        if (row) {{
-          var span = row.querySelector('.pr-q-text');
-          if (span) span.textContent = newQ;
-          var editBtn = row.querySelector('.pr-edit-btn');
-          if (editBtn) editBtn.dataset.q = newQ;
-        }}
-        _done(true);
-      }} else {{ _done(false, d.error); }}
-    }})
-    .catch(function(err) {{ _done(false, String(err)); }});
-  }}
-}}
-
-function addQuestion(btn) {{
-  var row = btn.parentElement;
-  var input = row.querySelector('.pr-add-input');
-  var pdfName = input ? input.dataset.pdf : '';
-  var question = (input ? input.value : '').trim();
-  if (!question || !pdfName) return;
-  btn.disabled = true;
-  btn.textContent = 'Adding…';
-  fetch('/api/pdf_qa', {{
-    method: 'PUT',
-    headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{question: question, pdf_name: pdfName, date: _prDate}})
-  }})
-  .then(function(r) {{ return r.json(); }})
-  .then(function(d) {{
-    btn.disabled = false;
-    btn.textContent = '&#65291; Add';
-    if (d.ok) {{
-      if (input) input.value = '';
-      _fetchPrereads();
-    }} else {{ alert('Error: ' + (d.error || 'unknown')); }}
-  }})
-  .catch(function(err) {{
-    btn.disabled = false;
-    btn.textContent = '&#65291; Add';
-    alert('Failed: ' + String(err));
-  }});
-}}
-
 // ── Run brief ──────────────────────────────────────────────────────────────────
 {run_brief_fn}
 
 // ── Briefing tab init ──────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', function() {{
 
-  // Initialise pre-reads date picker to current page date
-  var dp = document.getElementById('prDatePicker');
-  if (dp) dp.value = _PAGE_DATE;
 
   // P0/P1/P2 badges on briefing body
   document.querySelectorAll('.card li').forEach(function(li) {{
@@ -1390,7 +952,7 @@ document.addEventListener('DOMContentLoaded', function() {{
 
   // Restore tab from URL hash
   var hash = (window.location.hash || '').replace('#','');
-  if (hash === 'actions' || hash === 'seatalk' || hash === 'prereads') {{
+  if (hash === 'actions' || (hash === 'seatalk' && _SEATALK_ENABLED)) {{
     switchTab(hash);
   }} else {{
     // Pre-fetch action items silently to populate badge even while on Briefing tab

@@ -4,9 +4,8 @@
 <!--
   com.goog-assistant.seatalk-summary.plist
   ─────────────────────────────────────────
-  Runs seatalk_summary.py at 10:00, 12:00, 15:00, and 19:00 SGT.
-  Each run reads the last N hours of SeaTalk messages, generates a summary
-  via Claude, and emails it to Shuning.wang@shopee.com.
+  Example macOS schedule for optional SeaTalk summaries.
+  Copy this plist locally and replace placeholder paths before loading.
 
   Window mapping:
     10:00 → --hours 3   (covers 07:00–10:00)
@@ -38,7 +37,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>/Users/shuning.wang/.goog-assistant/scripts/seatalk_summary_dispatch.sh</string>
+    <string>/ABSOLUTE/PATH/TO/THIS/REPO/scripts/seatalk_summary_dispatch.sh</string>
   </array>
 
   <!-- Fire at 10:00, 12:00, 15:00, 19:00 local time (SGT when Mac is in Asia/Singapore) -->
@@ -63,14 +62,14 @@
   </array>
 
   <key>WorkingDirectory</key>
-  <string>/Users/shuning.wang/.goog-assistant</string>
+  <string>/ABSOLUTE/PATH/TO/THIS/REPO</string>
 
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>SEATALK_SKILL_ROOT</key>
-    <string>/Users/shuning.wang/.goog-assistant/use-seatalk</string>
+    <string>/ABSOLUTE/PATH/TO/use-seatalk</string>
   </dict>
 
   <key>StandardOutPath</key>

@@ -19,17 +19,25 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 import markdown as md_lib
+from openai import OpenAI
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from upstash_redis import Redis
 
 sys.path.insert(0, os.path.dirname(__file__))
+from _config import format_list, load_config
 from _seatalk import fetch_seatalk_snapshot, format_seatalk_payload
-from _pdf_reader import generate_pdf_qa, save_pdf_qa, select_best_pdf
 
-SGT = ZoneInfo("Asia/Singapore")
-RECIPIENT = "Shuning.wang@shopee.com"
+APP_CONFIG = load_config()
+USER_CONFIG = APP_CONFIG["user"]
+BRIEFING_CONFIG = APP_CONFIG["briefing"]
+FEATURE_CONFIG = APP_CONFIG["features"]
+MODEL_CONFIG = APP_CONFIG["models"]
+
+LOCAL_TZ = ZoneInfo(USER_CONFIG.get("timezone") or "Asia/Singapore")
+SGT = LOCAL_TZ
+RECIPIENT = BRIEFING_CONFIG.get("recipient_email", "")
 DEDUP_WINDOW_SECONDS = 1800  # 30 minutes
 
 
@@ -56,9 +64,8 @@ def google_creds() -> Credentials:
     return creds
 
 
-_KEY_DOMAIN_TERMS = (
-    "swarm", "osp", "sip", "fp&a", "fpa", "budget", "bpm",
-    "cncb", "cnsip", "cnls", "sls", "spx", "fbs",
+_KEY_DOMAIN_TERMS = tuple(
+    term.lower() for term in BRIEFING_CONFIG.get("key_domain_terms", []) if term
 )
 
 
@@ -69,14 +76,6 @@ def _is_key_domain(subject: str, snippet: str) -> bool:
 
 
 _PREREREAD_MARKERS = ("[pre-read]", "[pre read]", "[preread]", "pre-read:", "pre read:")
-
-# Keywords that indicate a periodic (weekly/monthly) team email likely to have a PDF deck
-_PERIODIC_KEYWORDS = (
-    "weekly", "bi-weekly", "biweekly", "bi weekly",
-    "monthly", "fortnightly", "quarterly",
-    "update", "sync", "catch-up", "catchup", "check-in",
-)
-
 
 def _is_prereread(subject: str) -> bool:
     """Return True if this is a title-marked pre-read email (NOT a reply).
@@ -89,22 +88,6 @@ def _is_prereread(subject: str) -> bool:
         return False
     s_lower = s.lower()
     return any(s_lower.startswith(m) for m in _PREREREAD_MARKERS)
-
-
-def _is_domain_periodic(subject: str) -> bool:
-    """Return True if this is a key-domain periodic email that likely has a PDF deck.
-
-    Catches emails like "Swarm weekly update 0528", "SIP monthly meeting May",
-    "BPM bi-weekly sync" — even when not labelled [pre-read].
-    Must be NOT a reply/forward, AND mention both a periodic keyword and a key domain.
-    """
-    s = subject.strip()
-    if re.match(r"^(re:|fwd?:)\s*", s, re.IGNORECASE):
-        return False
-    s_lower = s.lower()
-    has_periodic = any(kw in s_lower for kw in _PERIODIC_KEYWORDS)
-    has_domain = _is_key_domain(s_lower, "")
-    return has_periodic and has_domain
 
 
 def _extract_plain_body(payload: dict, max_chars: int = 3000) -> str:
@@ -195,37 +178,10 @@ def _extract_images(
     return results
 
 
-def _extract_pdf_attachments(payload: dict) -> list[dict]:
-    """Return metadata for PDF attachments found in a Gmail message payload.
-
-    Returns a list of dicts: {filename, attachment_id, size}.
-    Does NOT download the attachment bytes — use the attachment_id later.
-    """
-    results: list[dict] = []
-
-    def _walk(parts: list) -> None:
-        for part in parts:
-            mime = part.get("mimeType", "")
-            if mime == "application/pdf":
-                att_id = part.get("body", {}).get("attachmentId")
-                if att_id:
-                    results.append({
-                        "filename": part.get("filename", "attachment.pdf"),
-                        "attachment_id": att_id,
-                        "size": part.get("body", {}).get("size", 0),
-                    })
-            sub = part.get("parts", [])
-            if sub:
-                _walk(sub)
-
-    _walk(payload.get("parts", []))
-    return results
-
-
 def fetch_gmail(service, since: datetime) -> list[dict]:
     """Return up to 40 message summaries since `since`.
 
-    For key-domain emails (Swarm/OSP/SIP/FP&A/Budget/BPM and related terms),
+    For configured key-domain emails,
     fetch the full plain-text body so action items in tables are visible to Claude.
     All other emails get headers + snippet only.
     """
@@ -248,16 +204,10 @@ def fetch_gmail(service, since: datetime) -> list[dict]:
         snippet = meta.get("snippet", "")
 
         is_prereread = _is_prereread(subject)
-        # is_pdf_source: also extract PDFs from key-domain periodic emails
-        # (e.g. "Swarm weekly update 0528") even without a [pre-read] label.
-        # Kept separate from is_prereread so action items can still be extracted
-        # from these periodic emails (is_prereread=False → action items allowed).
-        is_pdf_source = is_prereread or _is_domain_periodic(subject)
         body_text = ""
         images: list[dict] = []
-        pdf_attachments: list[dict] = []
-        if _is_key_domain(subject, snippet) or is_pdf_source:
-            # Second pass: full body + image/PDF attachments
+        if _is_key_domain(subject, snippet) or is_prereread:
+            # Second pass: full body + image attachments
             try:
                 full = service.users().messages().get(
                     userId="me",
@@ -267,9 +217,6 @@ def fetch_gmail(service, since: datetime) -> list[dict]:
                 full_payload = full.get("payload", {})
                 body_text = _extract_plain_body(full_payload)
                 images = _extract_images(full_payload, service, m["id"])
-                if is_pdf_source:
-                    # Extract PDF metadata for the Q&A tab
-                    pdf_attachments = _extract_pdf_attachments(full_payload)
             except Exception:
                 pass  # Fall back to snippet if full fetch fails
 
@@ -284,10 +231,8 @@ def fetch_gmail(service, since: datetime) -> list[dict]:
                 "date": h.get("Date", ""),
                 "snippet": snippet,
                 "is_prereread": is_prereread,
-                "is_pdf_source": is_pdf_source,
                 "body": body_text,
                 "images": images,  # image attachments for Claude Vision (key-domain only)
-                "pdf_attachments": pdf_attachments,  # PDF metadata for pre-read Q&A
             }
         )
     return out
@@ -389,71 +334,56 @@ def _parse_and_save_new_action_items(r: Redis, briefing_raw: str) -> str:
 # ─── Claude ───────────────────────────────────────────────────────────────────
 
 SYSTEM_PROMPT = """\
-You are Shuning Wang's executive assistant generating his daily work briefing.
+Produce a crisp, action-oriented daily briefing using the configured user context.
 
-User context:
-- Name: Shuning Wang  |  Email: shuning.wang@shopee.com
-- Timezone: Asia/Singapore  |  Working hours: 09:30–19:30 SGT
-- VIP senders: jianghong.liu@shopee.com, hoi@sea.com, fengc@sea.com
-- Key domains: Swarm/OSP, SIP, FP&A, Budget, BPM
-
-Produce a crisp, action-oriented daily briefing using this exact structure:
+Use this exact output structure:
 
 ## Executive Brief
-2–4 sentences: what matters most today, biggest risk, most critical reply/prep.
-If SeaTalk has P0 items, surface them here.
+2-4 sentences covering what matters most today, the biggest risk, and the most critical reply, decision, or meeting prep. If optional SeaTalk data has P0 items, surface them here.
 
 ## Prioritized Checklist
-Checkboxes grouped under **P0** (urgent today), **P1** (important soon), **P2** (can wait).
-Each item phrased as a concrete action. Include SeaTalk action items here too.
+Use checkboxes grouped under **P0** (urgent today), **P1** (important soon), and **P2** (can wait). Each item must be phrased as a concrete action for the configured user.
 
 ## Open Action Items
-MANDATORY — always render this table. Never replace it with a flat list.
+MANDATORY: always render this table. Never replace it with a flat list.
 
 Read from the OPEN ACTION ITEMS data provided. Show every item where `done: false`.
 
-Color coding (compute from today's SGT date vs each item's `eta` and `urgency`):
-- 🔴 Chase now — ETA is today or already overdue, OR no ETA and `urgency` = "high"
-- 🟠 Chase soon — ETA is 1–3 days away
-- 🟡 Watch — ETA is 4–7 days away
-- 🟢 Can wait — ETA is 8+ days away
-- ⚪ When possible — no ETA and `urgency` is "low", "medium", or null
+Color coding, computed from today's configured local date vs each item's `eta` and `urgency`:
+- Chase now: ETA is today or already overdue, OR no ETA and `urgency` = "high".
+- Chase soon: ETA is 1-3 days away.
+- Watch: ETA is 4-7 days away.
+- Can wait: ETA is 8+ days away.
+- When possible: no ETA and `urgency` is "low", "medium", or null.
 
-Sort order: 🔴 → 🟠 → 🟡 → 🟢 → ⚪. Within each color, sort by ETA ascending.
+Sort order: Chase now -> Chase soon -> Watch -> Can wait -> When possible. Within each group, sort by ETA ascending.
 
-Use this exact table format:
-🔴 Chase now  🟠 Chase soon (≤3 days)  🟡 Watch (4–7 days)  🟢 Can wait (8+ days)  ⚪ When possible
+Use this table format:
 
-| | Action | Source | ETA | Chase? |
-|--|--------|--------|-----|--------|
-| 🔴 | [action text] | Email: thread name | overdue | Chase now |
-| 🟠 | [action text] | Email: thread name | May 29 (2 days) | Chase soon |
-| 🟡 | [action text] | Email: thread name | Jun 5 (9 days) | Watch |
-| ⚪ | [action text] | SeaTalk: channel | — | When possible |
+| Status | Action | Source | ETA | Chase? |
+|---|---|---|---|---|
+| Chase now | [action text] | Email: thread name | overdue | Chase now |
+| Chase soon | [action text] | Email: thread name | May 29 (2 days) | Chase soon |
+| Watch | [action text] | Email: thread name | Jun 5 (9 days) | Watch |
+| When possible | [action text] | SeaTalk: channel | - | When possible |
 
 If the OPEN ACTION ITEMS list is empty, write: `No open action items.`
 
 ## Today's Schedule
-Markdown table — columns: Time (SGT) | Meeting | Priority | Prep / notes
-Only include events from the "TODAY'S CALENDAR EVENTS" section here.
-Flag overlaps, all-day events, and after-hours meetings explicitly.
+Markdown table with columns: Time | Meeting | Priority | Prep / notes.
+Only include events from the TODAY'S CALENDAR EVENTS section here. Flag all-day events, after-hours meetings, and overlaps explicitly.
 
 ## Tomorrow's Schedule
-Markdown table — columns: Time (SGT) | Meeting | Priority | Prep / notes
-Include ALL events from the "TOMORROW'S CALENDAR EVENTS" section, not just ones needing prep.
-Apply the same priority classification (P0/P1/P2) and RSVP rules as today.
-Omit this section only if TOMORROW'S CALENDAR EVENTS is empty.
+Markdown table with columns: Time | Meeting | Priority | Prep / notes.
+Include all events from the TOMORROW'S CALENDAR EVENTS section. Apply the same priority and RSVP rules as today. Omit this section only if TOMORROW'S CALENDAR EVENTS is empty.
 
 ## SeaTalk Activity
-Summarise internal chat messages. Use the sub-structure:
-**P0 (act today)** | **P1 (handle soon)** | **P2 (FYI)**
-Each bullet: [DM/Group] Sender — what was said — suggested action.
-If no SeaTalk snapshot was available, say: "SeaTalk snapshot not available for this run."
-Suppress: bot alerts, automated reports, reaction-only messages, join/leave notifications.
+Include this section only when SeaTalk data is enabled or supplied. If disabled, omit the section. If enabled but unavailable, write: `SeaTalk snapshot not available for this run.`
+
+When included, group bullets under **P0**, **P1**, and **P2**. Each bullet should be: [DM/Group] Sender - what was said - suggested action.
 
 ## What to Reply To
-Bullets: Sender — Subject/Channel — suggested action or talking point.
-Cover both email and SeaTalk DMs.
+Bullets: Sender - Subject or channel - suggested action or talking point. Include both email and optional SeaTalk DMs when relevant.
 
 ## Risks / Watchouts
 Short bullets. Distinguish facts from inference.
@@ -461,105 +391,74 @@ Short bullets. Distinguish facts from inference.
 ## Suggested Priorities
 Numbered ordered list of concrete next steps.
 
-─── EMAIL TRIAGE RULES ───────────────────────────────────────────────────────────────
+EMAIL TRIAGE RULES
 
-P0 (super important — act today). An email is P0 when ANY of these are true:
-  • From or to a VIP AND total recipients < 10
-  • A VIP has specifically replied in the email thread — regardless of recipient count or domain
-  • Subject, body, or thread context related to a key domain (Swarm/OSP, SIP, FP&A, Budget, BPM) — check the full thread, not just the subject line
-  • Subject contains "for your action" or the word "action" AND Shuning is in To:
-  • A direct ask, deadline, escalation, or blocker is present AND a VIP is involved
+P0: urgent today. An email is P0 when any of these are true:
+- Direct ask, deadline, escalation, blocker, approval, contract, interview, travel, or other time-sensitive issue needs action today.
+- The sender is a configured VIP and the message contains a direct ask or decision need for the configured user.
+- Subject, body, or thread context is related to a configured key domain and action is needed soon.
+- Subject contains "for your action" or the word "action" and the configured user is in To.
+- A reply is required today and the item is key-domain related or VIP-driven.
 
-P1 (important — handle within 48 h). An email is P1 when ANY of these are true:
-  • From a VIP sender but total recipients ≥ 10 (large-group VIP message)
-  • Shuning is in To: (not only Cc:) AND email asks a direct question or assigns an action
-  • Shuning is addressed directly (Hi Shuning / Shuning, / Hey Shuning) and not already P0
-  • Mentions deadline, contract, travel, interview, meeting, approval, confirmation,
-    escalation, or blocker — AND Shuning is in To: (not only Cc:) — and is NOT related to a key domain (which would make it P0)
-  • Thread appears to require a reply within the next 2 days
-  • Email materially changes risk, ownership, timing, or expectations
-  • Email relates to team headcount, personnel changes, internal transfers, or org structure affecting Shuning's direct team
+P1: important soon. An email is P1 when any of these are true and it is not P0:
+- Likely needs a reply within 48 hours.
+- Configured user is in To, not only Cc, and the email asks a question or assigns an action.
+- Configured user is directly addressed by name and action may be expected.
+- Sender is a configured VIP but the message is broad or informational.
+- Message materially changes risk, ownership, timing, staffing, or expectations.
 
-P2 (lower priority — track but not urgent). An email is P2 when ALL are true:
-  • Not related to any key domain
-  • No VIP in the recipient list with fewer than 10 total recipients
-  • No direct ask or deadline
-  • Informational, Cc-only update, or general announcement
+P2: track but not urgent. An email is P2 when all of these are true:
+- No direct ask or deadline is present.
+- Not related to any configured key domain.
+- No configured VIP requires a response from the configured user.
+- Informational, Cc-only update, or general announcement.
 
-Suppress entirely (omit from briefing unless they contain a new risk, direct ask, or deadline directed at Shuning):
-  newsletters, promotions, receipts, obvious automated alerts, recurring daily digests or
-  repeated daily reports, routine calendar/system notifications.
-  Operational reports, warehouse reports, logistics alerts, or system-generated metrics from
-  domains outside Shuning's five key domains — suppress even if they contain new numbers.
+Suppress entirely unless they contain a new risk, direct ask, deadline, or decision need:
+- newsletters, promotions, receipts, obvious automated alerts, recurring daily digests, repeated daily reports, and routine calendar/system notifications.
 
-─── CALENDAR TRIAGE RULES ───────────────────────────────────────────────────────────
+CALENDAR TRIAGE RULES
 
-P0 meeting when ANY are true:
-  • A VIP is organizer or attendee AND total attendees < 10 AND Shuning has accepted the invite
-  • A VIP has specifically sent a direct reply or message related to the meeting — regardless of attendee count — AND Shuning has accepted
-  • Title or description is related to a key domain AND Shuning has accepted the invite
+P0 meeting when any are true:
+- Meeting is today, the configured user accepted, and the configured user is expected to present, decide, approve, or provide an update.
+- Meeting is key-domain related and prep or decision work is needed today.
+- Configured VIP is involved and the meeting creates a concrete action or decision need for the configured user today.
 
-P1 meeting when ANY are true (and not already P0):
-  • VIP organizer/attendee with ≥ 10 total attendees AND Shuning has accepted
-  • External participants are involved AND Shuning has accepted
-  • Title or description signals a decision, review, escalation, interview, travel,
-    contract, hiring, or action item AND Shuning has accepted
-  • Shuning is expected to present, decide, approve, or provide an update
-  • A pre-read, deck, document, or deliverable appears necessary AND Shuning has accepted
-  • RSVP: always check Shuning's response status — if he has NOT accepted (declined or
-    no response), downgrade to P2 and do NOT generate prep recommendations. Note RSVP explicitly.
+P1 meeting when any are true and it is not P0:
+- Important meeting tomorrow that needs prep today.
+- External participants are involved and the configured user accepted.
+- Title or description signals a decision, review, escalation, interview, travel, contract, hiring, or action item.
+- A pre-read, deck, document, or deliverable appears necessary.
+- Configured VIP is organizer or attendee, but no immediate action is required today.
 
-P2 meeting when ANY are true:
-  • Total attendees > 30, even if a VIP is present
-  • Not related to any key domain and does not meet P0/P1 criteria
-  • Shuning is only Cc'd or optionally invited with no expected contribution
-  • Shuning has NOT accepted the invite (declined or no response) — regardless of other factors
+P2 meeting when any are true:
+- Large informational meeting with no expected contribution from the configured user.
+- Configured user declined or has not responded. Note RSVP explicitly and do not generate prep recommendations unless evidence says prep is still needed.
+- Not related to any configured key domain and does not meet P0/P1 criteria.
 
 Always flag:
-  • All-day events
-  • After-hours meetings (outside 09:30–19:30 SGT)
-  • Overlapping meetings (call out both titles and the overlap window)
-  • Tomorrow's first meeting if preparation today would be useful
+- All-day events.
+- After-hours meetings outside configured working hours.
+- Overlapping meetings, including both titles and the overlap window.
+- Tomorrow's first meeting if preparation today would be useful.
 
-IMPORTANT: Events are pre-split into "TODAY'S CALENDAR EVENTS" and "TOMORROW'S CALENDAR EVENTS".
-Use only today's events for "Today's Schedule". Never label today's events as tomorrow or vice versa.
+IMPORTANT: Events are pre-split into TODAY'S CALENDAR EVENTS and TOMORROW'S CALENDAR EVENTS. Use only today's events for Today's Schedule. Never label today's events as tomorrow or vice versa.
 
-─── SEATALK TRIAGE RULES ────────────────────────────────────────────────────────────
+ACTION ITEM EXTRACTION FROM EMAILS AND IMAGES
 
-P0: DM from VIP; @mention of Shuning in any group; key domain topic; direct ask or
-    action item addressed to Shuning; escalation, blocker, or urgent issue.
-P1: DM from non-VIP; reply in a thread where Shuning posted; message about a deadline,
-    meeting, or deliverable; group message directly addressing Shuning's area of ownership.
-P2: general FYI; no action required from Shuning.
-Suppress: bot alerts, automated reports, reaction-only messages, join/leave notifications.
+RULE 1 - Pre-read emails: SKIP
+If `is_prereread: true` on an email, do not extract action items from it. Pre-read or agenda emails often contain discussion topics that may be resolved in the meeting.
 
-─── ACTION ITEM EXTRACTION FROM EMAILS AND IMAGES ───────────────────────────────────
+RULE 2 - Post-meeting or follow-up emails: EXTRACT
+Extract action items from recap or follow-up emails where `is_prereread: false`. Post-meeting action item tables often include columns such as Item, Action, PIC, Owner, ETA, or Due Date.
 
-RULE 1 — Pre-read emails: SKIP
-  If `is_prereread: true` on an email, DO NOT extract action items from it.
-  Pre-read / agenda emails contain questions, topics, and discussion points that will be
-  answered in the meeting. Tracking them as action items creates noise.
+RULE 3 - Images
+Images attached to emails are provided as vision inputs after this prompt. Each image is labelled with source email, subject, and whether it is a pre-read.
+- If the image shows an action item table and it is from a post-meeting/follow-up email, extract each relevant row as an action item.
+- If the image is from a pre-read email, describe it briefly only if useful, but do not extract action items.
+- If the image is not an action item table, mention it only if it materially changes the briefing.
 
-RULE 2 — Post-meeting emails: EXTRACT
-  Extract action items from recap / follow-up emails (`is_prereread: false`).
-  These are usually sent after the meeting, often as a reply in the pre-read thread
-  (subject may start with "RE:") or as a standalone recap email.
-  Post-meeting action item tables typically have columns like:
-    • Item / Action description
-    • PIC (Person in Charge)
-    • ETA / Due Date
-
-RULE 3 — Images (Claude Vision)
-  Images attached to emails are provided as vision inputs immediately after this prompt.
-  Each image is labelled with its source email, subject, and whether it is a pre-read.
-  • If the image shows an action item table (columns: Item, PIC, ETA) AND it is from a
-    post-meeting email (NOT pre-read), read each row and extract it as an action item.
-  • If the image is from a pre-read email, describe it briefly but do NOT extract action items.
-  • If the image is not an action item table (e.g. a chart, diagram, logo), just mention it.
-
-RULE 4 — New action items output block
-  If you find NEW action items not already present in the OPEN ACTION ITEMS data:
-  Append this exact block at the very end of your briefing output (after all other sections):
+RULE 4 - New action items output block
+If you find new action items not already present in OPEN ACTION ITEMS, append this exact block at the very end of your briefing output after all other sections:
 
 ---NEW_ACTION_ITEMS_START---
 [
@@ -576,17 +475,100 @@ RULE 4 — New action items output block
 ]
 ---NEW_ACTION_ITEMS_END---
 
-  Rules for the JSON block:
-  • Only include genuinely NEW items not already in OPEN ACTION ITEMS.
-  • PIC must be Shuning or Shuning's team; skip items assigned to others entirely.
-    If ownership is unclear, include with urgency: null.
-  • Use today's SGT date for date_identified.
-  • If no new action items were found, omit the block entirely — do NOT output an empty block.
+Rules for the JSON block:
+- Only include genuinely new items not already in OPEN ACTION ITEMS.
+- Include only items assigned to the configured user or the configured user's team. Skip items assigned to other people entirely.
+- If ownership is unclear but likely belongs to the configured user or team, include it with urgency null and state uncertainty in the action text.
+- Use today's configured local date for date_identified.
+- If no new action items were found, omit the block entirely. Do not output an empty block.
 
-─────────────────────────────────────────────────────────────────────────────────────
-
-Use Singapore time (SGT) for all timestamps. Be concise — lead with the answer.\
+Use the configured timezone for all timestamps. Be concise and lead with the answer.\
 """
+
+
+def _system_prompt() -> str:
+    user_name = USER_CONFIG.get("name", "User")
+    user_email = USER_CONFIG.get("primary_email", "")
+    timezone = USER_CONFIG.get("timezone", "Asia/Singapore")
+    hours = USER_CONFIG.get("working_hours", {})
+    working_hours = f"{hours.get('start', '09:30')}-{hours.get('end', '19:30')}"
+    vip_contacts = BRIEFING_CONFIG.get("vip_contacts", [])
+    key_domains = BRIEFING_CONFIG.get("key_domains", [])
+
+    header = (
+        f"You are {user_name}'s executive assistant generating a daily work briefing.\n\n"
+        "Configured user context:\n"
+        f"- Name: {user_name}\n"
+        f"- Email: {user_email or 'not configured'}\n"
+        f"- Timezone: {timezone}\n"
+        f"- Working hours: {working_hours}\n"
+        f"- VIP contacts: {format_list(vip_contacts)}\n"
+        f"- Key domains: {format_list(key_domains)}\n\n"
+        "Use the configured user context as authoritative. Do not infer private VIPs, domains, names, or ownership from old examples.\n\n"
+    )
+    return header + SYSTEM_PROMPT
+
+
+def _is_anthropic_model(model: str) -> bool:
+    return model.startswith("claude-")
+
+
+def _compass_client() -> OpenAI:
+    base_url = (
+        os.environ.get("COMPASS_BASE_URL")
+        or os.environ.get("BASE_URL")
+        or "https://compass.llm.shopee.io/compass-api/v1"
+    )
+    api_key = os.environ.get("COMPASS_API_KEY") or os.environ.get("API_KEY")
+    if not api_key:
+        raise RuntimeError("Compass model configured, but COMPASS_API_KEY is not set.")
+    return OpenAI(base_url=base_url, api_key=api_key)
+
+
+def _anthropic_client() -> anthropic.Anthropic:
+    compass_api_key = os.environ.get("COMPASS_API_KEY") or os.environ.get("API_KEY")
+    if compass_api_key:
+        base_url = (
+            os.environ.get("COMPASS_ANTHROPIC_BASE_URL")
+            or os.environ.get("COMPASS_BASE_URL")
+            or os.environ.get("BASE_URL")
+            or "https://compass.llm.shopee.io/compass-api/v1"
+        )
+        return anthropic.Anthropic(auth_token=compass_api_key, base_url=base_url)
+
+    anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if anthropic_api_key:
+        return anthropic.Anthropic(api_key=anthropic_api_key)
+
+    raise RuntimeError(
+        "Claude model configured, but neither COMPASS_API_KEY nor ANTHROPIC_API_KEY is set."
+    )
+
+
+def _call_openai_compatible(model: str, prompt: str) -> str:
+    response = _compass_client().chat.completions.create(
+        model=model,
+        max_tokens=4096,
+        messages=[
+            {"role": "system", "content": _system_prompt()},
+            {"role": "user", "content": prompt},
+        ],
+    )
+    content = response.choices[0].message.content
+    if not content:
+        raise RuntimeError(f"OpenAI-compatible model {model} returned an empty response.")
+    return content
+
+
+def _call_anthropic(model: str, content: str | list[dict]) -> str:
+    client = _anthropic_client()
+    msg = client.messages.create(
+        model=model,
+        max_tokens=4096,
+        system=_system_prompt(),
+        messages=[{"role": "user", "content": content}],
+    )
+    return msg.content[0].text
 
 
 def _event_sgt_date(start_str: str) -> str:
@@ -627,12 +609,14 @@ def generate_briefing(
     seatalk_msgs: list | None = None,
     action_items: list | None = None,
 ) -> str:
-    client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-
     seatalk_section = (
         format_seatalk_payload(seatalk_msgs, window)
         if seatalk_msgs is not None
-        else "SEATALK: Snapshot not available for this run (seatalk_snapshot.py may not have run).\n"
+        else (
+            "SEATALK: Disabled for this run.\n"
+            if not FEATURE_CONFIG.get("seatalk", False)
+            else "SEATALK: Snapshot not available for this run (seatalk_snapshot.py may not have run).\n"
+        )
     )
 
     today_events, tomorrow_events = _split_events_by_day(events, today)
@@ -653,15 +637,15 @@ def generate_briefing(
                     **img,
                 }
             )
-        # Strip images and pdf_attachments (binary/metadata) from the serialised email object
-        emails_text.append({k: v for k, v in email.items() if k not in ("images", "pdf_attachments")})
+        # Strip image data from the serialized email object.
+        emails_text.append({k: v for k, v in email.items() if k != "images"})
 
     # Cap total images to avoid oversized requests
     all_images = all_images[:5]
 
     payload = (
         f"REVIEW WINDOW: {window}\n"
-        f"TODAY: {today} (Asia/Singapore)\n\n"
+        f"TODAY: {today} ({USER_CONFIG.get('timezone', 'Asia/Singapore')})\n\n"
         f"=== GMAIL ({len(emails_text)} messages) ===\n"
         f"{json.dumps(emails_text, indent=2, default=str)}\n\n"
         f"=== TODAY'S CALENDAR EVENTS ({today}, {len(today_events)} events) ===\n"
@@ -675,6 +659,25 @@ def generate_briefing(
     )
 
     intro = f"Generate my daily briefing:\n\n{payload}"
+    compass_intro = intro
+    if all_images:
+        image_sources = [
+            {
+                "from": img.get("from", ""),
+                "subject": img.get("subject", ""),
+                "filename": img.get("filename", "image"),
+                "media_type": img.get("media_type", ""),
+                "is_prereread": img.get("is_prereread", False),
+            }
+            for img in all_images
+        ]
+        compass_intro = (
+            f"{intro}\n\n"
+        "=== IMAGE ATTACHMENTS DETECTED ===\n"
+            "OpenAI-compatible model requests are text-only in this implementation. Use this metadata only; "
+            "do not claim to have read the image contents.\n"
+            f"{json.dumps(image_sources, indent=2, default=str)}"
+        )
 
     # Build content: text first, then interleaved image label + image blocks
     if all_images:
@@ -707,21 +710,23 @@ def generate_briefing(
     else:
         content = intro  # type: ignore[assignment]
 
-    models = ["claude-sonnet-4-6", "claude-haiku-4-5-20251001"]
+    models = MODEL_CONFIG.get("briefing") or [
+        "compass-max",
+        "claude-haiku-4-5-20251001",
+        "claude-sonnet-4-6",
+    ]
     last_err = None
     for model in models:
         try:
-            msg = client.messages.create(
-                model=model,
-                max_tokens=4096,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": content}],
-            )
-            return msg.content[0].text
+            if _is_anthropic_model(model):
+                return _call_anthropic(model, content)
+            return _call_openai_compatible(model, compass_intro)
         except Exception as exc:
             # Usage-limit errors affect all models on the same key — fail fast.
             err_str = str(exc)
-            if "API usage limits" in err_str or "reached your specified" in err_str:
+            if _is_anthropic_model(model) and (
+                "API usage limits" in err_str or "reached your specified" in err_str
+            ):
                 raise RuntimeError(
                     f"Anthropic API usage limit reached. {err_str}\n"
                     "Action: raise your spend/usage limit at console.anthropic.com."
@@ -789,9 +794,14 @@ def _build_html(briefing_md: str, date_str: str, view_url: str, generated_at: st
 
 
 def send_email(briefing_md: str, date_str: str, view_url: str, now_sgt: datetime) -> None:
+    if not FEATURE_CONFIG.get("email_send", False):
+        return
+    if not RECIPIENT:
+        raise RuntimeError("Email sending is enabled, but no recipient is configured.")
+
     generated_at = now_sgt.strftime("%H:%M")
     html = _build_html(briefing_md, date_str, view_url, generated_at)
-    username = RECIPIENT.split("@")[0]
+    username = RECIPIENT.split("@")[0] if "@" in RECIPIENT else USER_CONFIG.get("name", "User")
     subject = f"{username} | Daily Brief - {now_sgt.strftime('%m-%d %H:%M')}"
     from_email = os.environ.get("FROM_EMAIL", "assistant@example.com")
 
@@ -838,64 +848,6 @@ def _redis() -> Redis:
     )
 
 
-def _run_pdf_qa(gmail_svc, emails: list[dict], today_str: str, r) -> None:
-    """
-    For each pre-read email with PDF attachments, download the best PDF and
-    generate Ian Ho–style predicted questions using Claude. Results are stored
-    in Redis under pdf-qa:{today_str}.
-
-    Errors are silently swallowed so they don't block the main briefing.
-    """
-    try:
-        client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    except Exception:
-        return
-
-    # Collect emails marked as PDF sources (title-marked pre-reads OR
-    # key-domain periodic emails like "Swarm weekly update") that have PDFs
-    prereads_with_pdfs = [
-        e for e in emails
-        if e.get("is_pdf_source") and e.get("pdf_attachments")
-    ]
-
-    processed_pdfs: set[str] = set()  # avoid duplicates across emails
-
-    for email in prereads_with_pdfs:
-        best = select_best_pdf(email["pdf_attachments"])
-        if not best:
-            continue
-        pdf_name = best["filename"]
-        att_id = best["attachment_id"]
-        msg_id = email["id"]
-
-        # Skip if we already processed a PDF with this name today
-        if pdf_name in processed_pdfs:
-            continue
-        processed_pdfs.add(pdf_name)
-
-        try:
-            # Download the PDF bytes from Gmail
-            att_resp = (
-                gmail_svc.users()
-                .messages()
-                .attachments()
-                .get(userId="me", messageId=msg_id, id=att_id)
-                .execute()
-            )
-            raw_data = att_resp.get("data", "")
-            pdf_bytes = base64.urlsafe_b64decode(raw_data + "==")
-            if len(pdf_bytes) < 1000:
-                continue  # Skip suspiciously small "PDFs"
-
-            # Generate questions
-            questions = generate_pdf_qa(pdf_bytes, pdf_name, today_str, client)
-            if questions:
-                save_pdf_qa(r, today_str, questions)
-        except Exception:
-            # Non-fatal: continue with next email
-            continue
-
-
 def run_briefing() -> tuple[str, str, str]:
     """
     Execute the full briefing pipeline.
@@ -924,13 +876,12 @@ def run_briefing() -> tuple[str, str, str]:
 
     emails = fetch_gmail(gmail_svc, since)
     events = fetch_calendar(cal_svc, now_sgt)
-    seatalk_msgs = fetch_seatalk_snapshot(today_str)  # None if snapshot not pushed
+    seatalk_msgs = (
+        fetch_seatalk_snapshot(today_str)
+        if FEATURE_CONFIG.get("seatalk", False)
+        else None
+    )
     action_items = fetch_open_action_items(r)
-
-    # ── PDF Q&A generation for pre-read emails ──────────────────────────────
-    # For each pre-read email with PDF attachments, select the main discussion
-    # deck, download it, and generate Ian Ho–style predicted questions.
-    _run_pdf_qa(gmail_svc, emails, today_str, r)
 
     briefing_raw = generate_briefing(emails, events, today_str, window, seatalk_msgs, action_items)
     # Parse any new action items Claude found (from images or email text), save to Redis,

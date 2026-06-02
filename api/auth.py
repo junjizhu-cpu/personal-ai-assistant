@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(__file__))
 from _session import ALLOWED_EMAILS, COOKIE_MAX_AGE, COOKIE_NAME, make_cookie
 
-REDIRECT_URI = "https://googassistant.fuofuo.com/api/auth"
+REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "http://localhost:3000/api/auth")
 
 
 def _google_auth_url(state: str) -> str:
@@ -86,10 +86,11 @@ class handler(BaseHTTPRequestHandler):
                 return
 
             if email not in ALLOWED_EMAILS:
+                allowed = ", ".join(sorted(ALLOWED_EMAILS)) or "(none configured)"
                 body = (
                     f"<h2>Access denied</h2>"
                     f"<p><b>{email}</b> is not authorised to view this page.</p>"
-                    f"<p>Authorised accounts: shuning.wang@shopee.com, shuning2016@gmail.com</p>"
+                    f"<p>Authorised accounts: {allowed}</p>"
                 ).encode()
                 self._write(403, "text/html; charset=utf-8", body)
                 return

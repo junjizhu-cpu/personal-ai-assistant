@@ -1,53 +1,45 @@
-# LaunchAgents — Installation Guide
+# LaunchAgents: Optional macOS SeaTalk Scheduling
 
-Two macOS LaunchAgents schedule the SeaTalk integration scripts.
-Both require the Mac to be **on and awake** at the scheduled time.
+These files are macOS examples for scheduling the optional SeaTalk module. They are not required for the generic Gmail/calendar MVP.
 
----
+Before installing, copy each plist to a private local file and replace placeholders such as:
+
+- `/ABSOLUTE/PATH/TO/THIS/REPO`
+- `/ABSOLUTE/PATH/TO/use-seatalk`
+- `/usr/bin/python3` if your Python lives elsewhere
+
+Do not commit user-specific installed plist files back to the repo.
 
 ## Prerequisites
 
-1. **SeaTalk running with CDP debug port** (one-time setup):
-   ```bash
-   cd ~/Library/CloudStorage/.../use-seatalk
-   bash scripts/seatalk-restart-debug.sh
-   ```
-   Install the auto-debug LaunchAgent from use-seatalk so SeaTalk always restarts with debugging:
-   ```bash
-   cp scripts/com.seatalk.debug.plist ~/Library/LaunchAgents/
-   launchctl load ~/Library/LaunchAgents/com.seatalk.debug.plist
-   ```
+1. SeaTalk Desktop can be read locally through your configured CDP reader.
+2. Python dependencies are installed for the user running the LaunchAgent.
+3. Required secrets and paths are available in your shell environment or private dotenv file.
 
-2. **Python dependencies** (installed for the user running the LaunchAgent):
-   ```bash
-   pip3 install anthropic upstash-redis websocket-client markdown sendgrid
-   ```
-
-3. **Credentials** in `~/.goog-assistant.env`:
-   ```bash
-   ANTHROPIC_API_KEY=sk-ant-...
-   SENDGRID_API_KEY=SG....           # or SMTP_HOST/SMTP_USER/SMTP_PASS
-   FROM_EMAIL=assistant@example.com
-   UPSTASH_REDIS_REST_URL=https://...
-   UPSTASH_REDIS_REST_TOKEN=...
-   # Optional: override use-seatalk repo location
-   # SEATALK_SKILL_ROOT=/path/to/use-seatalk
-   ```
-
----
-
-## Install the LaunchAgents
+Example private environment values:
 
 ```bash
-REPO="/Users/shuning.wang/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com/My Drive/My Projects/Working Efficiency/GooG Assistant"
+COMPASS_API_KEY=your_compass_key
+COMPASS_BASE_URL=https://compass.llm.shopee.io/compass-api/v1
+UPSTASH_REDIS_REST_URL=https://...
+UPSTASH_REDIS_REST_TOKEN=...
+SEATALK_SKILL_ROOT=/ABSOLUTE/PATH/TO/use-seatalk
+SEATALK_USER_HANDLE=@your.handle
+SEATALK_WATCH_GROUPS=group-id-1,group-id-2
+SEATALK_WATCH_KEYWORDS=Project A,Project B
+SEATALK_VIP_CONTACTS=manager@example.com
+```
 
-# 1. Snapshot agent (07:50 SGT) — feeds the Vercel 8am briefing
+## Install
+
+```bash
+REPO="/ABSOLUTE/PATH/TO/THIS/REPO"
+
 cp "$REPO/LaunchAgents/com.goog-assistant.seatalk-snapshot.plist" ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.goog-assistant.seatalk-snapshot.plist
-
-# 2. Summary agent (10:00 / 12:00 / 15:00 / 19:00 SGT) — emails SeaTalk summaries
 cp "$REPO/LaunchAgents/com.goog-assistant.seatalk-summary.plist" ~/Library/LaunchAgents/
-chmod +x "$REPO/scripts/seatalk_summary_dispatch.sh"
+
+# Edit both copied plist files in ~/Library/LaunchAgents/ before loading.
+launchctl load ~/Library/LaunchAgents/com.goog-assistant.seatalk-snapshot.plist
 launchctl load ~/Library/LaunchAgents/com.goog-assistant.seatalk-summary.plist
 ```
 
@@ -56,15 +48,11 @@ launchctl load ~/Library/LaunchAgents/com.goog-assistant.seatalk-summary.plist
 ```bash
 launchctl list | grep goog-assistant
 ```
-Both entries should appear (exit code 0 after first fire = success).
 
-## Test a manual run
+## Manual Test
 
 ```bash
-# Test snapshot
 python3 "$REPO/scripts/seatalk_snapshot.py" --hours 1
-
-# Test summary (sends an email)
 python3 "$REPO/scripts/seatalk_summary.py" --hours 1
 ```
 
@@ -84,3 +72,7 @@ launchctl unload ~/Library/LaunchAgents/com.goog-assistant.seatalk-snapshot.plis
 launchctl unload ~/Library/LaunchAgents/com.goog-assistant.seatalk-summary.plist
 rm ~/Library/LaunchAgents/com.goog-assistant.seatalk-*.plist
 ```
+
+## Windows Note
+
+LaunchAgents are macOS-only. On Windows, use Task Scheduler with equivalent commands and private environment variables.

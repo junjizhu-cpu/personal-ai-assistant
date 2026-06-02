@@ -10,7 +10,7 @@ The end state should:
 - Move user-specific settings into config or environment variables.
 - Keep sensitive/generated data out of git.
 - Make onboarding clear through examples, templates, and setup docs.
-- Preserve the existing core capabilities: Gmail/calendar briefing, action tracking, optional SeaTalk summaries, web view, and optional PDF pre-read Q&A.
+- Preserve the existing core capabilities: Gmail/calendar briefing, action tracking, optional SeaTalk summaries, and web view.
 
 ## Sensitive Or Highly Customized Areas Found
 
@@ -197,7 +197,7 @@ If existing generated/private files are already tracked, they will also need to 
   - Web view.
   - Email sending.
   - SeaTalk.
-  - PDF Q&A.
+  - PDF Q&A, for removal/private archive only.
 
 #### Phase 0 Scope Decision
 
@@ -229,8 +229,8 @@ Reusable domain context to preserve:
 | Path | Decision | Notes |
 |---|---|---|
 | `CLAUDE.md` | `KEEP_BUT_GENERALIZE` | Root assistant instructions are useful, but must remove Shuning-specific account, VIP, domain, and workflow assumptions. |
-| `daily-brief.md` | `KEEP_BUT_GENERALIZE` | Similar to `.claude/commands/daily-brief.md`; should become generic workflow documentation or be deduplicated later. |
-| `.claude/commands/daily-brief.md` | `KEEP_BUT_GENERALIZE` | Keep because it powers the slash-command workflow; replace hardcoded user/VIP/domain rules with config-driven language. |
+| `daily-brief.md` | `MERGED_REMOVE_DUPLICATE` | Merged into `.claude/commands/daily-brief.md` so the repo has one daily-brief workflow source. |
+| `.claude/commands/daily-brief.md` | `KEEP_CANONICAL_GENERIC` | Kept because it powers the slash-command workflow; rewritten to use config-driven language instead of hardcoded user/VIP/domain rules. |
 | `.claude/state/` | `PRIVATE_LOCAL_ONLY` | Contains real briefing state, open action items, and pending questions. Ignore/remove from shared repo. |
 | `.claude/worktrees/` | `PRIVATE_LOCAL_ONLY` | Local tool/runtime data. Ignore/remove from shared repo. |
 | `.claude/launch.json` | `REVIEW` | Likely project/tool config. Keep only if generic and safe. |
@@ -290,12 +290,14 @@ SeaTalk is optional but currently deeply personalized:
 
 Before changing original source files:
 
-- Confirm whether the generic MVP should include SeaTalk or leave it as an optional later module.
-- Confirm whether email sending should be required, optional, Gmail API-based, SMTP-based, or disabled by default.
-- Decide the config format: environment variables only, JSON config file, or both.
-- Decide whether to keep `daily-brief.md` and `.claude/commands/daily-brief.md` as separate files or consolidate their content.
-- Decide where sanitized shared business knowledge should live after PDF Q&A removal.
-- Confirm whether existing private files already tracked by git should be removed from the index during Phase 1.
+- SeaTalk is not part of the generic MVP. Keep it as an optional later module.
+- Email sending should be optional first, not required for the initial generic MVP.
+- Config style should be JSON config plus environment variables:
+  - JSON config for user preferences such as name, timezone, recipient, VIPs, and key domains.
+  - Environment variables for secrets and deployment settings.
+- Merge `daily-brief.md` and `.claude/commands/daily-brief.md` into one command/workflow source. Completed by keeping `.claude/commands/daily-brief.md` as canonical and removing the root duplicate.
+- Sanitized shared business knowledge should follow the proposed `knowledge/domain_knowledge.md` structure.
+- Existing private files already tracked by git should be removed from the git index during Phase 1, without deleting local working copies.
 
 ### Phase 1: Privacy Cleanup
 
@@ -332,7 +334,6 @@ Before changing original source files:
   - Cloud-only Gmail/calendar briefing.
   - Optional email sending.
   - Optional SeaTalk setup.
-  - Optional PDF Q&A setup.
   - Windows-specific scheduling with Task Scheduler.
   - macOS scheduling with LaunchAgents.
 
@@ -342,7 +343,6 @@ Add configuration toggles for optional features:
 
 - `ENABLE_EMAIL_SEND`
 - `ENABLE_SEATALK`
-- `ENABLE_PDF_QA`
 - `ENABLE_WEB_AUTH`
 
 This lets new users start with a minimal setup:
@@ -352,7 +352,7 @@ This lets new users start with a minimal setup:
 3. Claude/LLM summary.
 4. Redis/web view.
 
-Then they can add email sending, SeaTalk, and PDF Q&A later.
+Then they can add email sending and SeaTalk later.
 
 ### Phase 5: Model Provider Abstraction
 
@@ -377,12 +377,12 @@ Recommended order:
 4. Extract VIPs and key domains.
 5. Make email sending optional.
 6. Make SeaTalk optional and platform-aware.
-7. Decide whether PDF Q&A is private-only, template-based, or removed from the generic starter.
+7. Keep PDF Q&A private/removed from the generic starter.
 8. Rewrite onboarding docs around the minimal path first.
 
 ## Notes
 
 - `vercel-daily-brief/.env.example` is useful and should be kept as a central onboarding artifact.
 - The current project is safest to productize by starting with the Gmail/calendar daily briefing first.
-- SeaTalk and PDF Q&A are the most customized and should be optional modules.
+- SeaTalk is the most customized remaining optional module; PDF Q&A has been removed from the generic MVP.
 - `CLAUDE.md` is special for Claude Code-style workflows, so if it remains in the root it should be generic and should point users to their own local/private config.

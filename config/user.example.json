@@ -1,0 +1,39 @@
+{
+  "user": {
+    "name": "Your Name",
+    "primary_email": "you@company.com",
+    "timezone": "Asia/Singapore",
+    "working_hours": {
+      "start": "09:30",
+      "end": "19:30"
+    }
+  },
+  "briefing": {
+    "recipient_email": "you@company.com",
+    "allowed_viewer_emails": [
+      "you@company.com"
+    ],
+    "vip_contacts": [
+      "manager@company.com"
+    ],
+    "key_domains": [
+      "Project A",
+      "Project B"
+    ],
+    "key_domain_terms": [
+      "project a",
+      "project b"
+    ]
+  },
+  "features": {
+    "email_send": false,
+    "seatalk": false
+  },
+  "models": {
+    "briefing": [
+      "compass-max",
+      "claude-haiku-4-5-20251001",
+      "claude-sonnet-4-6"
+    ]
+  }
+}

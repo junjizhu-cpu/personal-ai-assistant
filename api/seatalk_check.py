@@ -53,6 +53,24 @@ _SUMMARY_FRESH_S = 3600        # treat cached summary as fresh for 1 hour
 _SUMMARY_CACHE_TTL_S = 2 * 3600  # Redis TTL: keep for 2 hours
 
 
+def _anthropic_client() -> anthropic.Anthropic:
+    compass_api_key = os.environ.get("COMPASS_API_KEY") or os.environ.get("API_KEY")
+    if compass_api_key:
+        base_url = (
+            os.environ.get("COMPASS_ANTHROPIC_BASE_URL")
+            or os.environ.get("COMPASS_BASE_URL")
+            or os.environ.get("BASE_URL")
+            or "https://compass.llm.shopee.io/compass-api/v1"
+        )
+        return anthropic.Anthropic(auth_token=compass_api_key, base_url=base_url)
+
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if api_key:
+        return anthropic.Anthropic(api_key=api_key)
+
+    raise RuntimeError("Set COMPASS_API_KEY or ANTHROPIC_API_KEY before generating a SeaTalk summary.")
+
+
 def _load_summary_cache(date_str: str) -> dict | None:
     """Return cached summary dict if it was generated less than 1 hour ago, else None."""
     try:
@@ -101,20 +119,12 @@ def _try_run_snapshot(date_str: str) -> list[dict] | None:
     Returns the messages list if successful, None otherwise.
     Works when the app is running locally (vercel dev); no-ops on Vercel cloud.
     """
-    # Prefer the stable local copy that always has the latest script
-    local_script = os.path.expanduser("~/.goog-assistant/scripts/seatalk_snapshot.py")
-    script = local_script if os.path.exists(local_script) else os.path.abspath(_SNAPSHOT_SCRIPT)
+    local_script = os.environ.get("SEATALK_SNAPSHOT_SCRIPT")
+    script = local_script if local_script and os.path.exists(local_script) else os.path.abspath(_SNAPSHOT_SCRIPT)
     if not os.path.exists(script):
         return None
 
-    # Pass SEATALK_SKILL_ROOT so the script finds the CDP reader even when the
-    # parent process doesn't have it in its environment.
     env = os.environ.copy()
-    drive = os.path.expanduser(
-        "~/Library/CloudStorage/GoogleDrive-shuning2016@gmail.com"
-        "/My Drive/My Projects/Working Efficiency/use-seatalk"
-    )
-    env.setdefault("SEATALK_SKILL_ROOT", drive)
 
     try:
         result = subprocess.run(
@@ -143,9 +153,8 @@ def _generate(messages: list[dict], date_str: str, now_sgt: datetime) -> str:
     if pending_ctx:
         user_content += f"\n\n{pending_ctx}"
 
-    client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    msg = client.messages.create(
-        model="claude-opus-4-6",
+    msg = _anthropic_client().messages.create(
+        model=os.environ.get("SEATALK_MODEL", "claude-haiku-4-5-20251001"),
         max_tokens=1024,
         system=SEATALK_BRIEF_PROMPT,
         messages=[{"role": "user", "content": user_content}],

@@ -1,67 +1,114 @@
-# GooG Assistant — Cost & Optimisation Plan
+# Daily Assistant Cost Plan
 
----
+This document estimates the operating cost for the generic daily assistant after removing the PDF Q&A feature.
 
-## Current Cost per Daily Run: ~$0.32
+Prices are estimates. Check the official provider pages before making budget decisions:
 
-| Call | What it does | Input tokens | Output tokens | Cost |
-|------|-------------|-------------|--------------|------|
-| **PDF Q&A** (claude-sonnet-4-6) | Reads pre-read PDF, generates Ian-style questions + proposed answers | ~55,000 (37,500 PDF + 17,500 system prompt) | ~3,000 | **~$0.21** |
-| **Daily briefing** (claude-sonnet-4-6) | Reads emails + calendar + SeaTalk → briefing markdown | ~20,000 | ~3,500 | **~$0.11** |
-| Gmail / Calendar API (gws) | Email + calendar fetch | — | — | Free (Google Workspace quota) |
-| Redis (Upstash) | Store Q&A, action items, SeaTalk state | — | — | ~Free (free tier) |
-| Vercel | Serve the web app | — | — | ~Free (hobby tier) |
+- Compass LLM: check the internal Compass owner or company docs for quota and chargeback policy.
+- Anthropic API pricing: https://platform.claude.com/docs/en/about-claude/pricing
+- Vercel pricing: https://vercel.com/pricing
+- Upstash pricing: https://upstash.com/pricing
 
-**Monthly total (22 working days): ~$7**
-**Monthly total (30 days): ~$9.70**
+## Current Cost Per Daily Run
 
----
+The generic MVP now makes one main LLM call per run:
 
-## Why the PDF Call is So Expensive
+| Call | What it does | Typical input | Typical output | Estimated cost |
+|---|---|---:|---:|---:|
+| Daily briefing with a company gateway model, such as Compass Max (`compass-max`), Qwen3, or Claude via Compass | Reads Gmail summaries, calendar events, optional action-item state, optional SeaTalk snapshot, then writes briefing markdown | 15k-25k tokens | 2k-4k tokens | Internal/company pricing |
+| Daily briefing with Claude Sonnet 4.6 | Reads Gmail summaries, calendar events, optional action-item state, optional SeaTalk snapshot, then writes briefing markdown | 15k-25k tokens | 2k-4k tokens | ~$0.08-$0.14 |
+| Daily briefing with Claude Haiku 4.5 | Same task, cheaper model | 15k-25k tokens | 2k-4k tokens | ~$0.03-$0.05 |
+| Gmail / Calendar API | Read-only email and calendar fetch | n/a | n/a | Usually free within Google quota |
+| Upstash Redis | Store briefing, action items, locks, optional SeaTalk state | n/a | n/a | Usually free or low-cost at small usage |
+| Vercel | Serve API routes and web view | n/a | n/a | Usually free or low-cost at small usage |
+| Optional email delivery | Send brief by SendGrid or SMTP when enabled | n/a | n/a | Depends on provider plan |
 
-The **25-slide PDF** alone costs ~$0.11 because Anthropic's native PDF API charges ~1,500 tokens per page (processed as images). Add the **70KB Ian QAer system prompt** (5 knowledge files) at ~17,500 tokens and it becomes the dominant cost driver.
+Based on the current model defaults, the first successful configured model handles the run. The generic default tries Compass Max first, then Claude Haiku, then Claude Sonnet. Users can put any company-supported model ID before or after `compass-max`. If the company gateway is unavailable or not configured, expect the cost of the first successful direct Claude fallback.
 
-| PDF cost breakdown | Tokens | Cost |
-|-------------------|--------|------|
-| 25 pages × 1,500/page | 37,500 | $0.113 |
-| Ian QAer system prompt (5 MDs) | 17,500 | $0.053 |
-| User instruction + output | ~3,200 | $0.055 |
-| **Total** | **~58,200** | **~$0.21** |
+## Monthly Estimate
 
----
+Assuming one run per day:
 
-## Improvement Plan
+| Model route | 22 working days | 30 calendar days |
+|---|---:|---:|
+| Compass Max primary | Check internal pricing | Check internal pricing |
+| Sonnet 4.6 primary | ~$1.75-$3.10 | ~$2.40-$4.20 |
+| Haiku 4.5 primary | ~$0.65-$1.10 | ~$0.90-$1.50 |
 
-| # | Change | Saves/day | Saves/month | Effort | Risk |
-|---|--------|-----------|-------------|--------|------|
-| **1** | Switch briefing to **claude-haiku** (emails don't need Sonnet reasoning) | ~$0.09 | ~$2.00 | 1 line | Low |
-| **2** | **Cap PDF at 20 pages** (most Ian questions come from first 15–20 slides) | ~$0.02 | ~$0.44 | 5 lines | Low |
-| **3** | **Trim `persona_summary.md`** (25.7KB → biggest single file, compress redundant sections) | ~$0.02 | ~$0.44 | Manual edit | Low |
-| **4** | **Skip PDF Q&A if Redis already has today's data** (prevents double-billing on cron restart) | up to $0.21 on retries | Situational | Already partial | None |
+These estimates exclude unusual retries, very large email payloads, unusually large SeaTalk snapshots, and paid provider tiers.
 
-### Projected cost after #1 + #2 + #3
+## What Changed After Removing PDF Q&A
 
-| | Before | After |
-|--|--------|-------|
-| Per day | ~$0.32 | ~$0.19 |
-| Per month (22 days) | ~$7.00 | ~$4.20 |
-| Per month (30 days) | ~$9.70 | ~$5.70 |
+Removed from the generic MVP:
 
----
+- Native PDF reading.
+- Persona-style Q&A generation.
+- Large PDF-specific prompt context.
+- PDF attachment metadata storage for the web Q&A tab.
 
-## Model Routing (the Right Tool for Each Job)
+The old PDF Q&A path was the main cost driver because it could send tens of thousands of extra input tokens per run. After removal, the expected LLM cost is mostly the single daily briefing request.
 
-| Task | Current | Recommended | Why |
-|------|---------|-------------|-----|
-| PDF Q&A + Ian-style questions | Sonnet ✅ | Sonnet ✅ | Needs document reasoning + style mimicking |
-| Email triage + briefing | Sonnet | **Haiku** | Pattern matching + summarisation, no deep reasoning needed |
-| Proposed answers from deck | Sonnet ✅ | Sonnet ✅ | Factual extraction from PDF, accuracy matters |
+## Cost Drivers That Remain
 
----
+The remaining cost depends mainly on:
 
-## Implementation Priority
+- Number of Gmail messages included in the prompt.
+- Whether full email bodies or image attachments are included for key-domain messages.
+- Number of calendar events.
+- Size of the open action-item list.
+- Whether SeaTalk is enabled and how large the snapshot is.
+- Chosen model route: Compass uses internal pricing; Sonnet costs more than Haiku.
+- Retries after model/API failures.
 
-1. **Now (5 min):** Switch briefing to Haiku → biggest ROI, zero risk
-2. **Now (5 min):** Add 20-page cap on PDF input → simple guard, saves ~$0.02/PDF
-3. **Next (30 min):** Trim `persona_summary.md` — keep core style rules, remove repetitive sections
-4. **Later:** Skip PDF Q&A if Redis already has today's data (defensive guard for cron restarts)
+## Recommended Model Routing
+
+| Task | Recommended model | Reason |
+|---|---|---|
+| Daily Gmail/calendar briefing | A company-preferred gateway model first, then Haiku 4.5 and Sonnet 4.6 as fallbacks | The task is mostly triage, summarization, and prioritization |
+| Complex high-stakes briefing review | Sonnet 4.6 | Better reasoning when context is ambiguous or sensitive |
+| Optional SeaTalk-heavy summary | Haiku 4.5 or Sonnet 4.6 depending on quality needs | Cost scales with snapshot size |
+
+For the company-preferred default, set:
+
+```env
+BRIEFING_MODELS=compass-max,claude-haiku-4-5-20251001,claude-sonnet-4-6
+```
+
+To try another company-supported model first, put that model ID at the front:
+
+```env
+BRIEFING_MODELS=Qwen3-Next-80B-A3B-Thinking,compass-max,claude-haiku-4-5-20251001
+```
+
+For Claude-only lowest cost, set:
+
+```env
+BRIEFING_MODELS=claude-haiku-4-5-20251001,claude-sonnet-4-6
+```
+
+For highest quality, keep Sonnet first:
+
+```env
+BRIEFING_MODELS=claude-sonnet-4-6,claude-haiku-4-5-20251001
+```
+
+## Cost Controls
+
+Recommended safeguards:
+
+1. Keep the Gmail fetch limit modest.
+2. Fetch full email bodies only for configured key-domain or pre-read-like messages.
+3. Keep SeaTalk disabled unless needed.
+4. Keep email sending disabled unless needed.
+5. Use Redis run locks to avoid duplicate cron/trigger runs.
+6. Put Compass first when company quota or chargeback makes it preferred.
+7. Put Haiku first in `BRIEFING_MODELS` for Claude-only cost-sensitive deployments.
+8. Review token usage in the active provider console after real runs and update this estimate.
+
+## Provider Notes
+
+- Company gateway models are called through Compass using the matching SDK shape. `claude-*` model IDs use the Anthropic messages client, preferring `COMPASS_API_KEY`/`COMPASS_BASE_URL` and falling back to direct `ANTHROPIC_API_KEY` only if no Compass key is set. All other model IDs in `BRIEFING_MODELS` use the OpenAI-compatible chat completions client. The company OpenAI-compatible path is text-only in this implementation; Claude/Anthropic-compatible calls still support the existing image attachment path.
+- Anthropic charges per input and output token. As of the pricing page checked during this cleanup, Claude Sonnet 4.6 is listed at $3 per million input tokens and $15 per million output tokens, while Claude Haiku 4.5 is listed at $1 per million input tokens and $5 per million output tokens.
+- Google Gmail and Calendar APIs are usually free for this usage pattern, subject to Google quota and Workspace policies.
+- Vercel and Upstash should remain free or low-cost for a small personal/team assistant, but production/team usage should check provider limits.
+- SendGrid or SMTP is optional. The assistant can store and serve briefings without sending email.
