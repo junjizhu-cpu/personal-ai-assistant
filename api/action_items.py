@@ -19,9 +19,14 @@ from zoneinfo import ZoneInfo
 from upstash_redis import Redis
 
 sys.path.insert(0, os.path.dirname(__file__))
+from _config import load_config
 from _session import COOKIE_NAME, parse_cookies, verify_cookie
 
-REDIS_KEY = "open-action-items"
+APP_CONFIG = load_config()
+USER_CONFIG = APP_CONFIG["user"]
+
+REDIS_KEY = os.environ.get("ACTION_ITEMS_REDIS_KEY", "open-action-items")
+LOCAL_TZ = ZoneInfo(USER_CONFIG.get("timezone") or "Asia/Singapore")
 
 
 def _redis() -> Redis:
@@ -98,7 +103,7 @@ class handler(BaseHTTPRequestHandler):
             return
 
         item_id = "manual-" + str(int(time.time() * 1000))
-        sgt_date = datetime.now(ZoneInfo("Asia/Singapore")).strftime("%Y-%m-%d")
+        local_date = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
         source_raw = str(data.get("source") or "").strip()
         eta_raw = str(data.get("eta") or "").strip() or None
         urgency_raw = str(data.get("urgency") or "").strip() or None
@@ -109,7 +114,7 @@ class handler(BaseHTTPRequestHandler):
             "id": item_id,
             "source": source_raw if source_raw else "Manual entry",
             "source_type": "manual",
-            "date_identified": sgt_date,
+            "date_identified": local_date,
             "action": action,
             "eta": eta_raw,
             "urgency": urgency_raw,

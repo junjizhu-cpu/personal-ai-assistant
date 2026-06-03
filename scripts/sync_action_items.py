@@ -8,11 +8,13 @@ the Vercel web view and cron can display the same action items widget.
 Usage:
     python3 scripts/sync_action_items.py
 
-Environment (from ~/.goog-assistant.env or shell environment):
+Environment (from ~/.daily-assistant.env, ~/.goog-assistant.env, or shell environment):
     UPSTASH_REDIS_REST_URL      Upstash Redis REST endpoint
     UPSTASH_REDIS_REST_TOKEN    Upstash Redis auth token
+    ACTION_ITEMS_STATE_FILE     Optional path to local action-item JSON
+    ACTION_ITEMS_REDIS_KEY      Optional Redis key override
 
-State file (relative to this script's parent directory):
+Default state file (relative to this script's parent directory):
     .claude/state/open-action-items.json
 """
 
@@ -22,22 +24,32 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent
-STATE_FILE = PROJECT_ROOT / ".claude" / "state" / "open-action-items.json"
-ENV_FILE = Path.home() / ".goog-assistant.env"
+DEFAULT_STATE_FILE = PROJECT_ROOT / ".claude" / "state" / "open-action-items.json"
+ENV_FILES = (Path.home() / ".daily-assistant.env", Path.home() / ".goog-assistant.env")
 
 
-def _load_env(path: Path = ENV_FILE) -> None:
+def _load_env() -> None:
     """Load KEY=VALUE pairs from a dotenv file into os.environ (no-op if missing)."""
-    if not path.exists():
-        return
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            val = val.strip().strip('"').strip("'")
-            os.environ.setdefault(key.strip(), val)
+    for path in ENV_FILES:
+        if not path.exists():
+            continue
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                val = val.strip().strip('"').strip("'")
+                os.environ.setdefault(key.strip(), val)
+
+
+def _state_file() -> Path:
+    configured = os.environ.get("ACTION_ITEMS_STATE_FILE")
+    return Path(configured).expanduser() if configured else DEFAULT_STATE_FILE
+
+
+def _redis_key() -> str:
+    return os.environ.get("ACTION_ITEMS_REDIS_KEY", "open-action-items")
 
 
 def main() -> None:
@@ -52,11 +64,12 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if not STATE_FILE.exists():
-        print(f"State file not found: {STATE_FILE}", file=sys.stderr)
+    state_file = _state_file()
+    if not state_file.exists():
+        print(f"State file not found: {state_file}", file=sys.stderr)
         sys.exit(1)
 
-    with open(STATE_FILE) as f:
+    with open(state_file) as f:
         local_items: list[dict] = json.load(f)
 
     try:
@@ -69,7 +82,7 @@ def main() -> None:
         # (Redis is the source of truth for done-state; local file is the source
         # of truth for which items exist and their content).
         try:
-            raw = r.get("open-action-items")
+            raw = r.get(_redis_key())
             redis_items: list[dict] = json.loads(raw) if isinstance(raw, str) else (raw or [])
         except Exception:
             redis_items = []
@@ -96,10 +109,10 @@ def main() -> None:
                 merged.append(redis_item)
 
         # Write merged state back to Redis
-        r.set("open-action-items", json.dumps(merged), ex=30 * 24 * 3600)  # 30-day TTL
+        r.set(_redis_key(), json.dumps(merged), ex=30 * 24 * 3600)  # 30-day TTL
 
         # Write merged state back to local file so next sync is idempotent
-        with open(STATE_FILE, "w") as f:
+        with open(state_file, "w") as f:
             json.dump(merged, f, indent=2)
 
         open_count = sum(1 for item in merged if not item.get("done", False))
@@ -111,7 +124,7 @@ def main() -> None:
     except KeyError as exc:
         print(
             f"  ERROR: Missing environment variable {exc}.\n"
-            "  Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in ~/.goog-assistant.env",
+            "  Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in your private env file.",
             file=sys.stderr,
         )
         sys.exit(1)
